@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 
+local Aim = require(script.Parent:WaitForChild("Aim"))
 local Checks = require(script.Parent:WaitForChild("Checks"))
 local Mix = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Mix"))
 
@@ -53,6 +54,8 @@ plr.CharacterAdded:Connect(onCharacter)
 if plr.Character then
 	task.spawn(onCharacter, plr.Character)
 end
+
+task.spawn(Aim, net:WaitForChild("Aim"))
 
 while true do
 	for code, check in Checks do

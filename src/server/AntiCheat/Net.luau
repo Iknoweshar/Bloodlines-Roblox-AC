@@ -5,8 +5,8 @@ local Config = require(script.Parent.Config)
 local folder = Instance.new("Folder")
 folder.Name = "Net"
 
-local function event(name: string): RemoteEvent
-	local r = Instance.new("RemoteEvent")
+local function event(name: string, class: string?): any
+	local r = Instance.new(class or "RemoteEvent")
 	r.Name = name
 	r.Parent = folder
 	return r
@@ -15,6 +15,7 @@ end
 local Net = {
 	sync = event("Sync"),
 	notice = event("Notice"),
+	aim = event("Aim", "UnreliableRemoteEvent"),
 	traps = {} :: { RemoteEvent },
 }
 

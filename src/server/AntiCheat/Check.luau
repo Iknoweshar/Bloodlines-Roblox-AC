@@ -18,6 +18,10 @@ function Check.vector(max: number?)
 	end
 end
 
+function Check.direction(v)
+	return typeof(v) == "Vector3" and v == v and math.abs(v.Magnitude - 1) < 0.01
+end
+
 function Check.instance(class: string, parent: Instance?)
 	return function(v)
 		return typeof(v) == "Instance" and v:IsA(class) and v:IsDescendantOf(parent or game)

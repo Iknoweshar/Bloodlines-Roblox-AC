@@ -4,7 +4,7 @@ local Types = require(script.Parent.Types)
 
 type Body = Types.Body
 
-local TRAIL = 8
+local TRAIL = 20
 
 local Movement = {}
 
@@ -340,6 +340,27 @@ function Movement.disturbed(s: Body, bodies: { [Player]: Body }, now: number): b
 		return true
 	end
 	return false
+end
+
+function Movement.at(s: Body, t: number): Vector3?
+	local later = nil
+	for i = 0, TRAIL - 1 do
+		local p = s.trail[(s.trailAt - 1 - i) % TRAIL + 1]
+		if not p then
+			return nil
+		end
+		if p.t <= t then
+			if not later then
+				return if t - p.t < 0.6 then p.pos else nil
+			end
+			if later.t - p.t > 1 then
+				return nil
+			end
+			return p.pos:Lerp(later.pos, (t - p.t) / (later.t - p.t))
+		end
+		later = p
+	end
+	return nil
 end
 
 function Movement.nearest(s: Body, from: Vector3, since: number): number

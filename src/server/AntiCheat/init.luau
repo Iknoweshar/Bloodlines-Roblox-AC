@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
+local Aim = require(script.Aim)
 local Character = require(script.Character)
 local Check = require(script.Check)
 local Combat = require(script.Combat)
@@ -24,6 +25,8 @@ local AntiCheat = {
 	report = Flags.report,
 	restricted = Flags.restricted,
 	score = Flags.get,
+	setEnemy = Aim.setEnemy,
+	shoot = Aim.shoot,
 	watchStat = GameState.watch,
 }
 
@@ -168,6 +171,7 @@ function AntiCheat.start()
 		return
 	end
 	started = true
+	Aim.start(bodies)
 	Session.start()
 
 	Players.PlayerAdded:Connect(onPlayer)
