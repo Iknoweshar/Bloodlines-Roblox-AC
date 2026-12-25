@@ -4,6 +4,7 @@ local RunService = game:GetService("RunService")
 local Aim = require(script.Aim)
 local Audit = require(script.Audit)
 local Automation = require(script.Automation)
+local BanMe = require(script.BanMe)
 local Character = require(script.Character)
 local Check = require(script.Check)
 local Combat = require(script.Combat)
@@ -129,6 +130,7 @@ local function step(plr: Player, now: number)
 		return
 	end
 	Character.step(s, now)
+	BanMe.step(plr, s, now)
 
 	local quiet = now - math.max(s.born, Aim.lastSeen(plr))
 	if quiet < 1 then
@@ -196,6 +198,7 @@ function AntiCheat.start()
 	started = true
 	Aim.start(bodies)
 	Combat.start(bodies)
+	BanMe.start()
 	Guard.position = AntiCheat.position
 	Flags.snapshot = function(plr)
 		local s = bodies[plr]

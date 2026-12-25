@@ -49,7 +49,12 @@ dummy.Parent = workspace
 CollectionService:AddTag(dummy, "AntiCheatTarget")
 
 local seen = {}
-AntiCheat.onFlag(function(_, reason)
+local tamper = {}
+AntiCheat.onFlag(function(_, reason, info)
+	if reason == "banme" or reason == "tampered" then
+		table.insert(tamper, reason .. " " .. tostring(info))
+		return
+	end
 	seen[reason] = (seen[reason] or 0) + 1
 end)
 
@@ -131,4 +136,10 @@ for _, case in cases do
 	end
 	task.wait(4)
 end
-print(string.format("[SelfTest] %d of %d passed", passed, #cases))
+if #tamper == 0 then
+	passed += 1
+	print("[SelfTest] PASS BanMe stays quiet on a normal client")
+else
+	warn("[SelfTest] FAIL BanMe flagged a normal client: " .. table.concat(tamper, ", "))
+end
+print(string.format("[SelfTest] %d of %d passed", passed, #cases + 1))

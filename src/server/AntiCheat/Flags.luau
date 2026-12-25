@@ -144,7 +144,9 @@ function Flags.add(plr: Player, reason: string, info: string?, scale: number?)
 
 	local points = found.weight * found.confidence * (scale or 1)
 	d.layers[found.layer] = math.min((d.layers[found.layer] or 0) + points, Config.caps[found.layer])
-	d.long += points
+	if not Config.hints[reason] then
+		d.long += points
+	end
 
 	local sum = total(d)
 	local incident = {

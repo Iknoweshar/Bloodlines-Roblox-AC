@@ -4,6 +4,7 @@ end
 
 return {
 	mode = "restrict",
+	hints = { tampered = true },
 
 	levels = { warn = 5, restrict = 9, kick = 14 },
 	decay = 0.15,
@@ -110,6 +111,10 @@ return {
 	accuracyLimit = 0.92,
 	headLimit = 0.8,
 
+	banMeEvery = 20,
+	banMeTimeout = 12,
+	banMeMisses = 2,
+	hintEvery = 60,
 	silentTime = 60,
 	silentStudsMoved = 60,
 
@@ -168,6 +173,8 @@ return {
 		origin = detection("remote", 2, 0.6, "Shooting from elsewhere"),
 		blind = detection("session", 5, 0.6, "Blocking aim data"),
 
+		banme = detection("session", 14, 1, "Blocking BanMe"),
+		tampered = detection("session", 2, 0.6, "Client tampering"),
 		timeout = detection("session", 14, 1, "Anti-cheat not responding"),
 	},
 }

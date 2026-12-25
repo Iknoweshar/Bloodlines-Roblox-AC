@@ -21,6 +21,7 @@ Set `mode = "log"` and start a local server with two players.
 | Silent aim | shoot a player while looking away, 10 times | `silentaim` |
 | Aimlock | point the camera at a strafing player every frame for 30s | `aimlock` |
 | Client deleted | delete the client script, then shoot and walk around | shots do nothing, `timeout` after a minute |
+| BanMe blocked | remove the `banMe:FireServer` line from the client and keep playing | `banme` within about 90 seconds |
 | Cooldowns | fire your attack remote every frame | damage only at the weapon's rate |
 | Your remotes | send wrong types, huge numbers, `0/0` and extra arguments | `badargs`, nothing happens |
 

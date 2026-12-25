@@ -13,6 +13,7 @@ type Focus = { body: Body, n: number, travel: number, way: Vector3, hidden: numb
 type Aimer = {
 	looks: { Look },
 	last: number,
+	since: number,
 	focus: Focus?,
 	scan: number,
 	shots: { Shot },
@@ -65,6 +66,7 @@ local function aimerFor(plr: Player): Aimer
 		a = {
 			looks = {},
 			last = 0,
+			since = 0,
 			scan = 0,
 			shots = {},
 			fired = -math.huge,
@@ -374,6 +376,9 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 		Flags.add(plr, "badargs", "Aim")
 		return
 	end
+	if now - a.last > 1 then
+		a.since = now
+	end
 	local dt = math.min(now - a.last, 0.3)
 	a.last = now
 	if (from - s.root.Position).Magnitude > Config.cameraReach then
@@ -523,6 +528,11 @@ end
 function Aim.lastSeen(plr: Player): number
 	local a = aimers[plr]
 	return if a then a.last else 0
+end
+
+function Aim.steady(plr: Player, now: number): number
+	local a = aimers[plr]
+	return if a and now - a.last < 1 then now - a.since else 0
 end
 
 function Aim.setEnemy(fn: (Player, Player) -> boolean)

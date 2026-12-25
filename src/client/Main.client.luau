@@ -9,6 +9,8 @@ if not net then
 	return
 end
 
+local tamper = require(script.Parent:WaitForChild("Tamper"))
+
 local plr = Players.LocalPlayer
 local aim = net:WaitForChild("Aim")
 
@@ -20,6 +22,11 @@ local pointer = {
 	[Enum.UserInputType.MouseWheel] = true,
 	[Enum.UserInputType.Keyboard] = true,
 }
+
+local banMe = net:WaitForChild("BanMe")
+banMe.OnClientEvent:Connect(function(token)
+	banMe:FireServer(token, tamper())
+end)
 
 net:WaitForChild("Notice").OnClientEvent:Connect(function(text)
 	pcall(StarterGui.SetCore, StarterGui, "SendNotification", { Title = "Anti-cheat", Text = text, Duration = 6 })

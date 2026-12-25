@@ -15,6 +15,7 @@ end
 local Net = {
 	folder = folder,
 	notice = event("Notice"),
+	banMe = event("BanMe"),
 	aim = event("Aim", "UnreliableRemoteEvent"),
 	traps = {} :: { RemoteEvent },
 }

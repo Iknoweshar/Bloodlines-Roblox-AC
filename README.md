@@ -88,7 +88,15 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 
 `watchStat`, `own`, `position`, `canHit`, `canUse`, `reload`, `ammo`, `setEnemy`, `report`, `onFlag`, `unguarded`
 
+## BanMe
+
+Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick (in `restrict` mode, a 30s restriction). In `ban` mode, a second kick within 7 days becomes a ban. Lag, crashes and phones in the background stop both, so they don't count.
+
+The reply also carries a quick check for hooked functions and redirected raycasts. That part is only a hint, and never punishes anyone by itself. Never put anything important behind it.
+
 ## Limits
+
+- Someone who answers `BanMe` correctly instead of blocking it won't be caught by it
 
 - Nothing in Luau stops an executor from injecting
 - With Server Authority off, players still own their movement. Going slightly over the speed limit, or gaining a few studs before being pulled back, is possible
