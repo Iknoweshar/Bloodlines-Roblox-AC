@@ -20,7 +20,7 @@ return {
 	kicksBeforeBan = 2,
 	banDays = { 1, 7, 30, -1 },
 	banAlts = true,
-	appeal = "Think this is a mistake? Contact the game owner with your ref.",
+	appeal = "Think this is a mistake? Send the game owner your username and code.",
 	storeName = "AntiCheatHistory",
 
 	stormPlayers = 4,

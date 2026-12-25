@@ -20,6 +20,8 @@ Server-side anti-cheat for Roblox, written in Luau. The client never decides any
 | 14 | Kick |
 | 14 on two separate layers, or two kicks in the last 7 days | Ban: 1 day, 7 days, 30 days, permanent |
 
+Kick and ban messages only show a random code like `P@47`. The real reason goes to the server output, and to the private ban notes.
+
 Three movement offences in 8 seconds also freezes the player on the server for 2 seconds. Punishments pause if a big part of the server gets flagged at once.
 
 ## Setup

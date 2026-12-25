@@ -30,12 +30,11 @@ local function length(days: number): string
 	return days .. (if days == 1 then " day" else " days")
 end
 
-local function message(title: string, label: string, ref: string, days: number?): string
-	local lines = { title, "", "Reason: " .. label }
+local function message(title: string, code: string, days: number?): string
+	local lines = { title, "", "Code: " .. code }
 	if days then
 		table.insert(lines, "Length: " .. length(days))
 	end
-	table.insert(lines, "Ref: " .. ref)
 	table.insert(lines, "")
 	table.insert(lines, Config.appeal)
 	return table.concat(lines, "\n")
@@ -50,10 +49,10 @@ local function evidence(incidents: { Types.Incident }): string
 	return table.concat(out, ", ")
 end
 
-local function newRef(kind: string, plr: Player, label: string): string
-	local ref = string.format("%06X", rng:NextInteger(0, 0xFFFFFF))
-	warn(string.format("[AC] %s %s (%d) %s ref %s", kind, plr.Name, plr.UserId, label, ref))
-	return ref
+local function newCode(kind: string, plr: Player, label: string): string
+	local code = string.format("%s@%02d", string.char(rng:NextInteger(65, 90)), rng:NextInteger(0, 99))
+	warn(string.format("[AC] %s %s (%d) %s code %s", kind, plr.Name, plr.UserId, label, code))
+	return code
 end
 
 function Punish.warn(plr: Player)
@@ -66,19 +65,19 @@ end
 
 function Punish.kick(plr: Player, label: string)
 	History.addKick(plr)
-	plr:Kick(message("You were kicked", label, newRef("kick", plr, label)))
+	plr:Kick(message("You were kicked", newCode("kick", plr, label)))
 end
 
 function Punish.ban(plr: Player, label: string, incidents: { Types.Incident })
-	local ref = newRef("ban", plr, label)
+	local code = newCode("ban", plr, label)
 	local days = Config.banDays[math.min(pastBans(plr.UserId) + 1, #Config.banDays)]
-	local text = message("You have been banned", label, ref, days)
+	local text = message("You have been banned", code, days)
 	local ok, err = pcall(function()
 		Players:BanAsync({
 			UserIds = { plr.UserId },
 			Duration = if days < 0 then -1 else days * DAY,
 			DisplayReason = string.sub(text, 1, 400),
-			PrivateReason = string.sub(ref .. " " .. evidence(incidents), 1, 1000),
+			PrivateReason = string.sub(code .. " " .. label .. ": " .. evidence(incidents), 1, 1000),
 			ExcludeAltAccounts = not Config.banAlts,
 			ApplyToUniverse = true,
 		})
@@ -86,7 +85,7 @@ function Punish.ban(plr: Player, label: string, incidents: { Types.Incident })
 	if not ok then
 		warn("[AC] ban failed: " .. tostring(err))
 		History.addKick(plr)
-		plr:Kick(message("You were kicked", label, ref))
+		plr:Kick(message("You were kicked", code))
 	end
 end
 
