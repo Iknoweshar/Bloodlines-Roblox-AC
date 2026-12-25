@@ -2,6 +2,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local Aim = require(script.Aim)
+local Audit = require(script.Audit)
+local Automation = require(script.Automation)
 local Character = require(script.Character)
 local Check = require(script.Check)
 local Combat = require(script.Combat)
@@ -11,23 +13,31 @@ local GameState = require(script.GameState)
 local Guard = require(script.Guard)
 local History = require(script.History)
 local Movement = require(script.Movement)
-local Session = require(script.Session)
+local Net = require(script.Net)
 local Types = require(script.Types)
 
 type Body = Types.Body
 
 local AntiCheat = {
+	ammo = Combat.ammo,
+	attack = Combat.attack,
+	canHit = Combat.canHit,
+	canUse = Combat.canUse,
 	check = Check,
 	flag = Flags.add,
-	guard = Guard,
+	guard = Guard.connect,
 	machine = GameState.machine,
 	onFlag = Flags.listen,
+	react = Automation.react,
+	reload = Combat.reload,
 	report = Flags.report,
 	restricted = Flags.restricted,
 	score = Flags.get,
 	setEnemy = Aim.setEnemy,
 	shoot = Aim.shoot,
+	unguarded = Audit.unguarded,
 	watchStat = GameState.watch,
+	weapon = Combat.weapon,
 }
 
 local bodies: { [Player]: Body } = {}
@@ -58,10 +68,9 @@ local function onCharacter(plr: Player, char: Model)
 end
 
 local function onPlayer(plr: Player)
-	if Session.has(plr) then
+	if table.find(order, plr) then
 		return
 	end
-	Session.add(plr)
 	table.insert(order, plr)
 
 	plr.CharacterAdded:Connect(function(char)
@@ -83,7 +92,6 @@ end
 
 local function onLeave(plr: Player)
 	drop(plr)
-	Session.remove(plr)
 	local at = table.find(order, plr)
 	if at then
 		table.remove(order, at)
@@ -106,17 +114,29 @@ local function step(plr: Player, now: number)
 		return
 	end
 
-	Character.publish(s)
 	local ping = plr:GetNetworkPing()
 	local reason, info = Movement.step(s, now, ping)
 	if reason then
 		local victim = reason ~= "spin" and reason ~= "fling" and reason ~= "badpos" and Movement.disturbed(s, bodies, now)
 		if not victim then
 			Flags.add(plr, reason, info, if ping > Config.highPing then Config.highPingScale else 1)
+			if Config.mode ~= "log" and reason ~= "wallhang" then
+				Movement.offence(s, now)
+			end
 		end
 	end
-	if bodies[plr] == s then
-		Character.step(s, now)
+	if bodies[plr] ~= s then
+		return
+	end
+	Character.step(s, now)
+
+	local quiet = now - math.max(s.born, Aim.lastSeen(plr))
+	if quiet < 1 then
+		s.moved = 0
+	elseif quiet > Config.silentTime and s.moved > Config.silentStudsMoved then
+		s.moved = 0
+		s.born = now
+		Flags.add(plr, "timeout")
 	end
 end
 
@@ -140,20 +160,23 @@ function AntiCheat.allow(plr: Player, seconds: number)
 	end
 end
 
-function AntiCheat.teleport(plr: Player, cf: CFrame)
+function AntiCheat.boost(plr: Player, opts: { speed: number?, studs: number?, up: number?, seconds: number? })
 	local s = bodies[plr]
 	if s then
-		Movement.allow(s, os.clock(), 1 + math.min(plr:GetNetworkPing() * 2, 1))
-		s.char:PivotTo(cf)
+		Movement.boost(s, os.clock(), opts)
 	end
 end
 
-function AntiCheat.canHit(plr: Player, target: Model, range: number): boolean
-	return Combat.canHit(bodies, plr, target, range)
+function AntiCheat.teleport(plr: Player, cf: CFrame)
+	local s = bodies[plr]
+	if s then
+		Movement.teleport(s, cf, os.clock(), plr:GetNetworkPing())
+	end
 end
 
-function AntiCheat.canUse(plr: Player, tool: Tool, cooldown: number): boolean
-	return Combat.canUse(bodies, plr, tool, cooldown)
+function AntiCheat.position(plr: Player): Vector3?
+	local s = bodies[plr]
+	return s and Movement.verify(s, os.clock())
 end
 
 function AntiCheat.own(object: Instance)
@@ -172,7 +195,18 @@ function AntiCheat.start()
 	end
 	started = true
 	Aim.start(bodies)
-	Session.start()
+	Combat.start(bodies)
+	Guard.position = AntiCheat.position
+	Flags.snapshot = function(plr)
+		local s = bodies[plr]
+		if not s then
+			return nil
+		end
+		return { position = s.last, speed = s.speed, health = s.hum.Health, ping = plr:GetNetworkPing() }
+	end
+	Net.open(function(plr, name)
+		Flags.add(plr, "trap", name)
+	end)
 
 	Players.PlayerAdded:Connect(onPlayer)
 	Players.PlayerRemoving:Connect(onLeave)
@@ -181,7 +215,8 @@ function AntiCheat.start()
 	end
 	game:BindToClose(History.flush)
 
-	local second = 0
+	task.delay(5, Audit.run)
+
 	RunService.Heartbeat:Connect(function(dt)
 		local now = os.clock()
 		if dt > Config.hitch then
@@ -190,13 +225,6 @@ function AntiCheat.start()
 			end
 		end
 		pump(now, dt)
-
-		second += dt
-		if second >= 1 then
-			second = 0
-			workspace:SetAttribute("g", workspace.Gravity)
-			Session.step(now)
-		end
 	end)
 end
 

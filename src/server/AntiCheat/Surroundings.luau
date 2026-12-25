@@ -79,7 +79,7 @@ end
 function Surroundings.blocked(s: Body, from: Vector3, to: Vector3): string?
 	local move = to - from
 	local hit = workspace:Raycast(from, move, s.ray)
-	if not hit or not hit.Instance.Anchored then
+	if not hit or not (hit.Instance.Anchored or hit.Instance == workspace.Terrain) then
 		return nil
 	end
 

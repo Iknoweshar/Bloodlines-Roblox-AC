@@ -19,6 +19,13 @@ function GameState.machine(first: string, rules: { [string]: Rule })
 		return if s then s.name else first
 	end
 
+	function machine.is(...: string): (Player) -> boolean
+		local names = { ... }
+		return function(plr)
+			return table.find(names, machine.get(plr)) ~= nil
+		end
+	end
+
 	function machine.set(plr: Player, name: string)
 		states[plr] = { name = name, at = os.clock() }
 	end

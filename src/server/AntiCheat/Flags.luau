@@ -18,6 +18,10 @@ local listeners = {}
 local lastSeen: { [Player]: number } = {}
 local pausedUntil = 0
 
+function Flags.snapshot(_: Player): any
+	return nil
+end
+
 local function entryFor(plr: Player): Entry
 	local d = entries[plr]
 	if not d then
@@ -47,9 +51,9 @@ end
 
 local function total(d: Entry): number
 	local sum, active = 0, 0
-	for layer, score in d.layers do
+	for _, score in d.layers do
 		sum += score
-		if layer ~= "client" and score >= Config.activeLayer then
+		if score >= Config.activeLayer then
 			active += 1
 		end
 	end
@@ -75,8 +79,8 @@ end
 
 local function corroborated(d: Entry): boolean
 	local strong = 0
-	for layer, score in d.layers do
-		if layer ~= "client" and score >= Config.strongLayer then
+	for _, score in d.layers do
+		if score >= Config.strongLayer then
 			strong += 1
 		end
 	end
@@ -140,29 +144,30 @@ function Flags.add(plr: Player, reason: string, info: string?, scale: number?)
 
 	local points = found.weight * found.confidence * (scale or 1)
 	d.layers[found.layer] = math.min((d.layers[found.layer] or 0) + points, Config.caps[found.layer])
-	if found.layer ~= "client" then
-		d.long += points
-	end
+	d.long += points
 
 	local sum = total(d)
-	table.insert(d.incidents, {
+	local incident = {
 		at = os.time(),
 		reason = reason,
 		layer = found.layer,
+		severity = if points >= 3 then "high" elseif points >= 1.5 then "medium" else "low",
 		info = info,
 		points = points,
 		total = sum,
-	})
+		state = Flags.snapshot(plr),
+	}
+	table.insert(d.incidents, incident)
 	if #d.incidents > 40 then
 		table.remove(d.incidents, 1)
 	end
 
 	warn(string.format("[AC] %s (%d) %s %s +%.1f = %.1f", plr.Name, plr.UserId, reason, info or "", points, sum))
 	for _, fn in listeners do
-		task.spawn(fn, plr, reason, info, sum)
+		task.spawn(fn, plr, reason, info, sum, incident)
 	end
 
-	if found.layer ~= "client" and stormy(plr, now) then
+	if stormy(plr, now) then
 		return
 	end
 	local level = levelFor(plr, d, sum)
@@ -200,7 +205,7 @@ function Flags.report(plr: Player)
 	}
 end
 
-function Flags.listen(fn: (Player, string, string?, number) -> ())
+function Flags.listen(fn: (Player, string, string?, number, Types.Incident) -> ())
 	table.insert(listeners, fn)
 end
 

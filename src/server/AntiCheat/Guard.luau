@@ -9,6 +9,15 @@ type Bucket = { n: number, t: number, warned: number }
 
 local ALL = {}
 local buckets: { [Player]: { [any]: Bucket } } = {}
+local refusals: { [Player]: { [string]: { number } } } = {}
+
+local Guard = {
+	covered = setmetatable({}, { __mode = "k" }) :: { [any]: boolean },
+}
+
+function Guard.position(_: Player): Vector3?
+	return nil
+end
 
 local function take(plr: Player, key: any, rate: number, burst: number, name: string): boolean
 	local mine = buckets[plr]
@@ -37,6 +46,25 @@ local function take(plr: Player, key: any, rate: number, burst: number, name: st
 	return false
 end
 
+local function refuse(plr: Player, kind: string, reason: string, name: string)
+	local mine = refusals[plr]
+	if not mine then
+		mine = {}
+		refusals[plr] = mine
+	end
+	local now = os.clock()
+	local list = mine[kind .. name] or {}
+	mine[kind .. name] = list
+	table.insert(list, now)
+	while now - list[1] > Config.refuseWindow do
+		table.remove(list, 1)
+	end
+	if #list >= Config.refuseLimit then
+		table.clear(list)
+		Flags.add(plr, reason, name .. " " .. kind)
+	end
+end
+
 local function valid(args: any, checks: { (any) -> boolean }): boolean
 	if args.n > #checks then
 		return false
@@ -54,15 +82,29 @@ local function alive(plr: Player): boolean
 	return hum ~= nil and hum.Health > 0
 end
 
+local function close(plr: Player, place: any, range: number): boolean
+	local from = Guard.position(plr)
+	if not from or place == nil then
+		return false
+	end
+	local pos = place
+	if typeof(place) == "Instance" then
+		pos = if place:IsA("Model") then place:GetPivot().Position else place.Position
+	end
+	return (pos - from).Magnitude <= range
+end
+
 Players.PlayerRemoving:Connect(function(plr)
 	buckets[plr] = nil
+	refusals[plr] = nil
 end)
 
-return function(remote: any, opts: Types.GuardOptions, fn: (Player, ...any) -> ...any)
+function Guard.connect(remote: any, opts: Types.GuardOptions, fn: (Player, ...any) -> ...any)
+	assert(opts.args, "guard needs args for " .. remote.Name)
 	local rate = opts.rate or 10
 	local burst = opts.burst or rate * 2
-	local checks = opts.args or {}
-	local deadCalls = setmetatable({}, { __mode = "k" }) :: any
+	local checks = opts.args :: { (any) -> boolean }
+	local last = setmetatable({}, { __mode = "k" }) :: { [Player]: number }
 
 	local function run(plr: Player, ...)
 		if plr.Parent ~= Players then
@@ -78,22 +120,39 @@ return function(remote: any, opts: Types.GuardOptions, fn: (Player, ...any) -> .
 			Flags.add(plr, "badargs", remote.Name)
 			return
 		end
+		if opts.allow and not opts.allow(plr) then
+			Flags.add(plr, "denied", remote.Name)
+			return
+		end
 		if not opts.always and Flags.restricted(plr) then
 			return
 		end
-		if opts.alive then
-			if not alive(plr) then
-				local now = os.clock()
-				local first = deadCalls[plr]
-				if not first or now - first > 10 then
-					deadCalls[plr] = now
-				elseif now - first > 2 then
-					deadCalls[plr] = nil
-					Flags.add(plr, "undead", remote.Name)
+		if opts.alive and not alive(plr) then
+			if opts.strict then
+				refuse(plr, "while dead", "undead", remote.Name)
+			end
+			return
+		end
+		if opts.when and not opts.when(plr) then
+			if opts.strict then
+				refuse(plr, "at the wrong time", "transition", remote.Name)
+			end
+			return
+		end
+		if opts.near and not close(plr, opts.near(plr, ...), opts.range or 15) then
+			refuse(plr, "from too far", "reach", remote.Name)
+			return
+		end
+		if opts.cooldown then
+			local now = os.clock()
+			local ready = last[plr] or 0
+			if now < ready - math.min(0.1, opts.cooldown * 0.1) then
+				if opts.strict then
+					refuse(plr, "on cooldown", "rapid", remote.Name)
 				end
 				return
 			end
-			deadCalls[plr] = nil
+			last[plr] = math.max(now, ready) + opts.cooldown
 		end
 		if opts.pattern then
 			Automation.track(plr, remote)
@@ -101,9 +160,12 @@ return function(remote: any, opts: Types.GuardOptions, fn: (Player, ...any) -> .
 		return fn(plr, ...)
 	end
 
+	Guard.covered[remote] = true
 	if remote:IsA("RemoteFunction") then
 		remote.OnServerInvoke = run
 	else
 		remote.OnServerEvent:Connect(run)
 	end
 end
+
+return Guard

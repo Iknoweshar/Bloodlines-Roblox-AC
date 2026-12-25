@@ -13,6 +13,7 @@ type Track = {
 }
 
 local Automation = {}
+local reactions: { [Player]: { number } } = {}
 local tracks: { [Player]: { [any]: Track } } = {}
 
 local function start(now: number): Track
@@ -60,7 +61,36 @@ function Automation.track(plr: Player, key: any)
 	end
 end
 
+function Automation.react(plr: Player, startedAt: number)
+	local took = os.clock() - startedAt - math.min(plr:GetNetworkPing(), 0.4)
+	if took > 1 then
+		return
+	end
+	local list = reactions[plr]
+	if not list then
+		list = {}
+		reactions[plr] = list
+	end
+	table.insert(list, took)
+	if #list < Config.reactionSamples then
+		return
+	end
+
+	local sum, squares = 0, 0
+	for _, t in list do
+		sum += t
+		squares += t * t
+	end
+	local mean = sum / #list
+	local spread = math.sqrt(math.max(0, squares / #list - mean * mean))
+	table.clear(list)
+	if (mean < Config.reactionFast and spread < Config.reactionSpread) or spread < Config.reactionFlat then
+		Flags.add(plr, "reaction", string.format("%.0fms, %.0fms spread", mean * 1000, spread * 1000))
+	end
+end
+
 Players.PlayerRemoving:Connect(function(plr)
+	reactions[plr] = nil
 	tracks[plr] = nil
 end)
 

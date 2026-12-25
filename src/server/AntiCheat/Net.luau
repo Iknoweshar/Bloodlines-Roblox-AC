@@ -13,7 +13,7 @@ local function event(name: string, class: string?): any
 end
 
 local Net = {
-	sync = event("Sync"),
+	folder = folder,
 	notice = event("Notice"),
 	aim = event("Aim", "UnreliableRemoteEvent"),
 	traps = {} :: { RemoteEvent },
@@ -23,7 +23,12 @@ for _, name in Config.traps do
 	table.insert(Net.traps, event(name))
 end
 
-function Net.open()
+function Net.open(onTrap: (Player, string) -> ())
+	for _, trap in Net.traps do
+		trap.OnServerEvent:Connect(function(plr)
+			onTrap(plr, trap.Name)
+		end)
+	end
 	folder.Parent = ReplicatedStorage
 end
 

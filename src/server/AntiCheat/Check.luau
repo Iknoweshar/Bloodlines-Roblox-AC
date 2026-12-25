@@ -18,6 +18,20 @@ function Check.vector(max: number?)
 	end
 end
 
+function Check.cframe(max: number?)
+	return function(v)
+		if typeof(v) ~= "CFrame" then
+			return false
+		end
+		for _, n in { v:GetComponents() } do
+			if n ~= n or math.abs(n) > (max or 1e5) then
+				return false
+			end
+		end
+		return true
+	end
+end
+
 function Check.direction(v)
 	return typeof(v) == "Vector3" and v == v and math.abs(v.Magnitude - 1) < 0.01
 end

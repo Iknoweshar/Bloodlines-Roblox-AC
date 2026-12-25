@@ -37,10 +37,11 @@ local HEAD = Vector3.new(0, 1.5, 0)
 local TOP = 0.6
 
 local Aim = {}
+
 local aimers: { [Player]: Aimer } = {}
 local bodies: { [Player]: Body } = {}
 
-local function isEnemy(plr: Player, other: Player): boolean
+function Aim.isEnemy(plr: Player, other: Player): boolean
 	return plr.Team == nil or plr.Team ~= other.Team
 end
 
@@ -165,7 +166,7 @@ end
 local function findFocus(plr: Player, look: Look): Focus?
 	local best, pick, way = Config.focusDegrees, nil, nil
 	for other, body in bodies do
-		if other ~= plr and body.hum.Health > 0 and isEnemy(plr, other) then
+		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
 			local to = body.root.Position - look.from
 			local dist = to.Magnitude
 			if dist > Config.aimMinDistance and dist < Config.aimMaxDistance then
@@ -250,7 +251,7 @@ end
 local function onTarget(plr: Player, look: Look): (boolean, boolean)
 	local near = false
 	for other, body in bodies do
-		if other ~= plr and body.hum.Health > 0 and isEnemy(plr, other) then
+		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
 			local to = body.root.Position - look.from
 			local dist = to.Magnitude
 			if dist < Config.aimMaxDistance and to:Dot(look.dir) > dist * 0.97 then
@@ -453,9 +454,21 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 
 	local now = os.clock()
 	local a = aimerFor(plr)
+	local at = Movement.verify(s, now)
+	if not at then
+		return nil
+	end
+	if now - a.last > Config.aimTimeout then
+		a.blind += 1
+		if a.blind >= Config.blindHits then
+			a.blind = 0
+			Flags.add(plr, "blind", "shooting without aim data")
+		end
+		return nil
+	end
 	local ping = math.min(plr:GetNetworkPing(), 0.4)
-	if Movement.nearest(s, from, now - 0.3 - ping) > Config.muzzleReach then
-		Flags.add(plr, "origin", string.format("%.0f studs away", (from - s.root.Position).Magnitude))
+	if math.min((at - from).Magnitude, Movement.nearest(s, from, now - 0.3 - ping)) > Config.muzzleReach then
+		Flags.add(plr, "origin", string.format("%.0f studs away", (from - at).Magnitude))
 		return nil
 	end
 
@@ -467,7 +480,7 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = chars
-	local start = s.root.Position + HEAD
+	local start = at + HEAD
 	if workspace:Raycast(start, from - start, params) then
 		return nil
 	end
@@ -476,7 +489,7 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 
 	local victim: Body?, head = nil, false
 	for other, body in bodies do
-		if other ~= plr and body.hum.Health > 0 and isEnemy(plr, other) then
+		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
 			local along, top = rewind(body, from, dir, now, math.min(ping + 0.3, TOP))
 			if along and along <= limit then
 				victim, head, limit = body, top, along
@@ -488,22 +501,14 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 	score(plr, a, victim, head)
 	local pos = from + dir * limit
 	if victim then
-		if now - a.last > 1.5 then
-			a.blind += 1
-			if a.blind >= Config.blindHits then
-				a.blind = 0
-				Flags.add(plr, "blind", "hits without aim data")
-			end
-		else
-			local spread = if opts and opts.spread then math.tan(math.rad(opts.spread)) else 0
-			table.insert(a.shots, {
-				t = now,
-				pos = pos,
-				slack = math.max(Config.silentStuds, limit * Config.silentSlack) + limit * spread,
-			})
-			if #a.shots > 30 then
-				table.remove(a.shots, 1)
-			end
+		local spread = if opts and opts.spread then math.tan(math.rad(opts.spread)) else 0
+		table.insert(a.shots, {
+			t = now,
+			pos = pos,
+			slack = math.max(Config.silentStuds, limit * Config.silentSlack) + limit * spread,
+		})
+		if #a.shots > 30 then
+			table.remove(a.shots, 1)
 		end
 		return { target = victim.char, head = head, position = pos }
 	end
@@ -515,8 +520,13 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 	return { target = nil, head = false, position = pos }
 end
 
+function Aim.lastSeen(plr: Player): number
+	local a = aimers[plr]
+	return if a then a.last else 0
+end
+
 function Aim.setEnemy(fn: (Player, Player) -> boolean)
-	isEnemy = fn
+	Aim.isEnemy = fn
 end
 
 function Aim.start(list: { [Player]: Body })

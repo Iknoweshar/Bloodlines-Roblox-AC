@@ -6,7 +6,15 @@ type Body = Types.Body
 
 local TRAIL = 20
 
-local Movement = {}
+local known, authority = pcall(function()
+	return (workspace :: any).AuthorityMode == (Enum :: any).AuthorityMode.Server
+end)
+
+local Movement = { engine = known and authority }
+
+local function top(s: Body, now: number): number
+	return s.speed * Config.speedMult + Config.speedPad + (if now < s.boostUntil then s.boostSpeed else 0)
+end
 
 local function finite(v: Vector3): boolean
 	return v == v and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
@@ -71,7 +79,15 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 		ray = ray,
 		overlap = overlap,
 		conns = {},
-		shown = {},
+		equipped = setmetatable({}, { __mode = "k" }),
+		marks = {},
+		frozen = 0,
+		born = now,
+		moved = 0,
+		boostSpeed = 0,
+		boostUp = 0,
+		boostUntil = 0,
+		extra = 0,
 		trail = {},
 		trailAt = 0,
 		t = now,
@@ -93,14 +109,20 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 end
 
 function Movement.allow(s: Body, now: number, seconds: number)
-	s.exempt = math.max(s.exempt, now + seconds)
+	s.exempt = math.max(s.exempt, now + math.min(seconds, Config.allowLimit))
 end
 
-local function setback(s: Body, now: number, ping: number)
-	if s.hum.SeatPart then
-		s.hum.Sit = false
-	end
-	s.root.CFrame = s.safe
+function Movement.boost(s: Body, now: number, opts: { speed: number?, studs: number?, up: number?, seconds: number? })
+	local seconds = opts.seconds or 0.5
+	s.boostSpeed = opts.speed or 0
+	s.boostUp = opts.up or 0
+	s.boostUntil = now + seconds + 0.5
+	s.extra = opts.studs or 0
+	s.budget += s.extra
+	s.room += s.extra + s.boostSpeed * (seconds + 0.5)
+end
+
+local function settle(s: Body, now: number, seconds: number)
 	s.root.AssemblyLinearVelocity = Vector3.zero
 	s.root.AssemblyAngularVelocity = Vector3.zero
 	s.last = s.safe.Position
@@ -109,7 +131,34 @@ local function setback(s: Body, now: number, ping: number)
 	s.drop = 0
 	land(s)
 	newWindow(s)
-	s.hold = now + Config.setbackHold + math.min(ping, 0.5)
+	s.hold = now + seconds
+end
+
+local function setback(s: Body, now: number, ping: number)
+	if s.hum.SeatPart then
+		s.hum.Sit = false
+	end
+	s.root.CFrame = s.safe
+	settle(s, now, Config.setbackHold + math.min(ping, 0.5))
+end
+
+function Movement.teleport(s: Body, cf: CFrame, now: number, ping: number)
+	s.char:PivotTo(cf)
+	s.safe = s.root.CFrame
+	settle(s, now, Config.teleportHold + math.min(ping, 0.5))
+end
+
+function Movement.offence(s: Body, now: number)
+	table.insert(s.marks, now)
+	while s.marks[1] and now - s.marks[1] > Config.freezeWindow do
+		table.remove(s.marks, 1)
+	end
+	if #s.marks >= Config.freezeCount and not s.root.Anchored then
+		table.clear(s.marks)
+		s.root.CFrame = s.safe
+		s.root.Anchored = true
+		s.frozen = now + Config.freezeTime
+	end
 end
 
 local function physics(s: Body, move: Vector3, dt: number): string?
@@ -142,6 +191,12 @@ end
 
 local function seated(s: Body, pos: Vector3, seat: Instance): (string?, string?)
 	local dist = (pos - s.last).Magnitude
+	if dist > 0.5 and s.seat == seat then
+		local wall = Surroundings.blocked(s, s.last, pos)
+		if wall then
+			return "noclip", wall
+		end
+	end
 	if s.seat ~= seat then
 		s.seat = seat
 		if dist > Config.seatReach + s.budget then
@@ -166,6 +221,10 @@ end
 
 local function airborne(s: Body, pos: Vector3, move: Vector3, dt: number): (string?, string?)
 	local height = jumpHeight(s.hum)
+	local lifted = s.t < s.boostUntil + 2 * math.sqrt(2 * s.boostUp / gravity())
+	if lifted then
+		height += s.boostUp
+	end
 	if pos.Y - s.floor > height * 1.5 + 6 then
 		return "fly", string.format("%.0f up", pos.Y - s.floor)
 	end
@@ -175,7 +234,7 @@ local function airborne(s: Body, pos: Vector3, move: Vector3, dt: number): (stri
 		s.fell = true
 	elseif rise > 10 and s.fell then
 		s.fell = false
-		if not Surroundings.ground(s, pos, 13) then
+		if not (lifted and s.boostUp > 0) and not Surroundings.ground(s, pos, 13) then
 			s.jumps += 1
 			if s.jumps > Config.airJumps then
 				return "airjump"
@@ -183,7 +242,9 @@ local function airborne(s: Body, pos: Vector3, move: Vector3, dt: number): (stri
 		end
 	end
 
-	if rise > -Config.fallSpeed then
+	if lifted then
+		s.air = 0
+	elseif rise > -Config.fallSpeed then
 		s.air += if move.Magnitude < 0.01 then dt / 3 else dt
 	else
 		s.air = 0
@@ -198,13 +259,15 @@ local function check(s: Body, pos: Vector3, dt: number): (string?, string?)
 	local move = pos - s.last
 	local dist = Vector3.new(move.X, 0, move.Z).Magnitude
 
-	if dist > Config.teleport or move.Y > Config.teleport or dropped(s, -move.Y) then
+	local far = Config.teleport + s.extra
+	if dist > far or move.Y > far + s.boostUp or dropped(s, -move.Y) then
 		return "teleport", string.format("%.0f studs", move.Magnitude)
 	end
 	if dist > s.budget then
 		return "speed", string.format("%.1f/%.1f", dist, s.budget)
 	end
 	s.budget -= dist
+	s.moved += dist
 
 	local avg = average(s, dist, dt)
 	if avg then
@@ -260,6 +323,41 @@ local function check(s: Body, pos: Vector3, dt: number): (string?, string?)
 	return reason, info
 end
 
+local function record(s: Body, now: number, pos: Vector3)
+	s.trailAt = s.trailAt % TRAIL + 1
+	local sample = s.trail[s.trailAt]
+	if sample then
+		sample.t = now
+		sample.pos = pos
+	else
+		s.trail[s.trailAt] = { t = now, pos = pos }
+	end
+end
+
+function Movement.verify(s: Body, now: number): Vector3?
+	local pos = s.root.Position
+	if not finite(pos) or s.hum.Health <= 0 or now < s.hold or s.frozen > 0 or now < s.born + Config.spawnGrace then
+		return nil
+	end
+	if Movement.engine or now < s.exempt or s.root.Anchored then
+		return pos
+	end
+
+	local move = pos - s.last
+	local max = top(s, now)
+	local room = math.min(s.budget + max * (now - s.t), max * Config.burst + s.extra)
+	if s.hum.SeatPart then
+		room = Config.teleport
+	end
+	if Vector3.new(move.X, 0, move.Z).Magnitude > room or math.abs(move.Y) > Config.teleport + s.boostUp then
+		return nil
+	end
+	if move.Magnitude > 0.5 and Surroundings.blocked(s, s.last, pos) then
+		return nil
+	end
+	return pos
+end
+
 function Movement.step(s: Body, now: number, ping: number): (string?, string?)
 	local dt = now - s.t
 	if dt <= 0 then
@@ -276,6 +374,20 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?)
 		setback(s, now, ping)
 		return "badpos"
 	end
+	if Movement.engine then
+		s.moved += (pos - s.last).Magnitude
+		s.last = pos
+		record(s, now, pos)
+		return nil
+	end
+	if s.frozen > 0 then
+		if now >= s.frozen then
+			s.frozen = 0
+			s.root.Anchored = false
+			setback(s, now, ping)
+		end
+		return nil
+	end
 	if now < s.exempt or hum.Health <= 0 or s.root.Anchored then
 		s.seat = hum.SeatPart
 		Movement.reset(s)
@@ -289,8 +401,11 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?)
 		s.wild = now
 	end
 
-	local max = s.speed * Config.speedMult + Config.speedPad
-	s.budget = math.min(s.budget + max * dt, max * Config.burst)
+	if now >= s.boostUntil then
+		s.extra = 0
+	end
+	local max = top(s, now)
+	s.budget = math.min(s.budget + max * dt, max * Config.burst + s.extra)
 	if now < s.hold then
 		return nil
 	end
@@ -309,14 +424,7 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?)
 	end
 	s.last = pos
 
-	s.trailAt = s.trailAt % TRAIL + 1
-	local sample = s.trail[s.trailAt]
-	if sample then
-		sample.t = now
-		sample.pos = pos
-	else
-		s.trail[s.trailAt] = { t = now, pos = pos }
-	end
+	record(s, now, pos)
 	return reason, info
 end
 
@@ -364,7 +472,7 @@ function Movement.at(s: Body, t: number): Vector3?
 end
 
 function Movement.nearest(s: Body, from: Vector3, since: number): number
-	local best = (s.root.Position - from).Magnitude
+	local best = (s.last - from).Magnitude
 	for _, p in s.trail do
 		if p.t >= since then
 			best = math.min(best, (p.pos - from).Magnitude)

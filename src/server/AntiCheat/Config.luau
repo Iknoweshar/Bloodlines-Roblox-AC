@@ -3,13 +3,13 @@ local function detection(layer: string, weight: number, confidence: number, labe
 end
 
 return {
-	mode = "log",
+	mode = "restrict",
 
 	levels = { warn = 5, restrict = 9, kick = 14 },
 	decay = 0.15,
 	correlation = 0.2,
 	activeLayer = 2,
-	strongLayer = 4,
+	strongLayer = 3,
 	strongLayersToBan = 2,
 	restrictTime = 30,
 
@@ -32,6 +32,11 @@ return {
 	hitch = 0.6,
 	spawnGrace = 2,
 	setbackHold = 0.4,
+	teleportHold = 0.8,
+	allowLimit = 5,
+	freezeCount = 3,
+	freezeWindow = 8,
+	freezeTime = 2,
 	highPing = 0.35,
 	highPingScale = 0.6,
 
@@ -53,6 +58,15 @@ return {
 
 	equipLimit = 15,
 	equipWindow = 2,
+
+	refuseLimit = 4,
+	refuseWindow = 10,
+	earlyLimit = 5,
+	reactionSamples = 10,
+	reactionFast = 0.12,
+	reactionSpread = 0.03,
+	reactionFlat = 0.012,
+	targetTag = "AntiCheatTarget",
 
 	remoteRate = 60,
 	remoteBurst = 180,
@@ -90,14 +104,14 @@ return {
 	silentShare = 0.4,
 	muzzleReach = 10,
 	hitRadius = 2,
+	aimTimeout = 2,
 	blindHits = 10,
 	accuracyShots = 40,
 	accuracyLimit = 0.92,
 	headLimit = 0.8,
 
-	pingEvery = 5,
-	pingTimeout = 60,
-	joinGrace = 90,
+	silentTime = 60,
+	silentStudsMoved = 60,
 
 	traps = { "GiveCurrency", "AdminCommand", "SetStat" },
 
@@ -108,9 +122,8 @@ return {
 		remote = 14,
 		state = 12,
 		session = 14,
-		automation = 6,
+		automation = 9,
 		aim = 12,
-		client = 3,
 	},
 
 	detections = {
@@ -135,13 +148,15 @@ return {
 		badargs = detection("remote", 2, 0.9, "Remote abuse"),
 		trap = detection("remote", 14, 1, "Remote abuse"),
 		reach = detection("remote", 1, 0.7, "Reach"),
-		rapid = detection("remote", 1, 0.5, "Rapid fire"),
+		rapid = detection("remote", 2, 0.6, "Skipping cooldowns"),
+		denied = detection("remote", 3, 0.7, "Remote abuse"),
 
 		undead = detection("state", 3, 0.7, "Acting while dead"),
 		transition = detection("state", 3, 0.7, "Invalid game state"),
 		stat = detection("state", 6, 0.6, "Impossible stat gain"),
 
 		robotic = detection("automation", 3, 0.6, "Automation"),
+		reaction = detection("automation", 5, 0.6, "Automated combat"),
 		grind = detection("automation", 2, 0.4, "Automation"),
 
 		silentaim = detection("aim", 5, 0.7, "Silent aim"),
@@ -151,21 +166,8 @@ return {
 		accuracy = detection("aim", 4, 0.5, "Aimbot"),
 		esp = detection("aim", 3, 0.5, "Tracking through walls"),
 		origin = detection("remote", 2, 0.6, "Shooting from elsewhere"),
-		blind = detection("session", 5, 0.6, "Client tampering"),
+		blind = detection("session", 5, 0.6, "Blocking aim data"),
 
-		tamper = detection("session", 5, 0.8, "Client tampering"),
 		timeout = detection("session", 14, 1, "Anti-cheat not responding"),
-
-		c_speed = detection("client", 2, 0.5, "Client tampering"),
-		c_jump = detection("client", 2, 0.5, "Client tampering"),
-		c_gravity = detection("client", 2, 0.5, "Client tampering"),
-		c_mover = detection("client", 2, 0.5, "Client tampering"),
-		c_airjump = detection("client", 1, 0.5, "Client tampering"),
-		c_anchor = detection("client", 2, 0.5, "Client tampering"),
-		c_hitbox = detection("client", 3, 0.5, "Client tampering"),
-		c_esp = detection("client", 2, 0.5, "Client tampering"),
-		c_hook = detection("client", 3, 0.5, "Client tampering"),
-		c_raycast = detection("client", 3, 0.5, "Client tampering"),
-		c_mouse = detection("client", 3, 0.5, "Client tampering"),
 	},
 }

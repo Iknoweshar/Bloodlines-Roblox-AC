@@ -1,0 +1,107 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local plr = Players.LocalPlayer
+local control = ReplicatedStorage:WaitForChild("SelfTest")
+local guarded = ReplicatedStorage:WaitForChild("SelfTestGuarded")
+local swing = ReplicatedStorage:WaitForChild("SelfTestSwing")
+
+local function each(seconds, fn)
+	local stop = os.clock() + seconds
+	while os.clock() < stop do
+		fn(RunService.Heartbeat:Wait())
+	end
+end
+
+local cases = {}
+
+cases["walking and jumping"] = function(root, hum)
+	local start = root.Position
+	for _, offset in { Vector3.new(20, 0, 0), Vector3.new(20, 0, 20), Vector3.new(0, 0, 20), Vector3.zero } do
+		hum:MoveTo(start + offset)
+		task.wait(1)
+		hum.Jump = true
+		task.wait(1.5)
+	end
+end
+
+cases["faster walkspeed"] = function(root, hum)
+	hum.WalkSpeed = 80
+	hum:MoveTo(root.Position + Vector3.new(0, 0, 200))
+	task.wait(3)
+	hum.WalkSpeed = 16
+	hum:MoveTo(root.Position)
+end
+
+cases["moving too fast"] = function(root)
+	each(3, function(dt)
+		root.CFrame += Vector3.new(0, 0, 70 * dt)
+	end)
+end
+
+cases["teleport"] = function(root)
+	root.CFrame += Vector3.new(0, 0, 150)
+end
+
+cases["fly"] = function(root)
+	local at = root.CFrame + Vector3.new(0, 11, 0)
+	each(4, function()
+		root.CFrame = at
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
+cases["noclip"] = function(root)
+	root.CFrame += Vector3.new(8, 0, 0)
+end
+
+cases["spin"] = function(root)
+	each(3, function()
+		root.AssemblyAngularVelocity = Vector3.new(0, 900, 0)
+	end)
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
+cases["hit in range"] = function()
+	swing:FireServer()
+end
+
+cases["hit from far away"] = function()
+	swing:FireServer()
+end
+
+cases["teleport, hit, teleport back"] = function(root)
+	for _ = 1, 3 do
+		local home = root.CFrame
+		root.CFrame += home.LookVector * 36
+		task.wait(0.05)
+		swing:FireServer()
+		task.wait(0.05)
+		root.CFrame = home
+		task.wait(0.8)
+	end
+end
+
+cases["bad arguments"] = function()
+	guarded:FireServer("not a number")
+end
+
+cases["remote flood"] = function()
+	for _ = 1, 100 do
+		guarded:FireServer(1)
+	end
+end
+
+cases["trap remote"] = function()
+	ReplicatedStorage.Net.GiveCurrency:FireServer(1000)
+end
+
+control.OnClientEvent:Connect(function(name)
+	local char = plr.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if root and hum then
+		cases[name](root, hum)
+	end
+end)

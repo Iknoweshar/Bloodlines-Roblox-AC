@@ -1,32 +1,29 @@
 # Testing
 
-Keep `mode = "log"`. Use a local server with two players in Studio. Flags show in the server output as `[AC]`.
+## Automatic
 
-Run the client snippets from a client command bar. First play normally for ten minutes with jumping, ladders, swimming, seats, tools and respawning. You should see no flags.
+```
+rojo build test.project.json -o SelfTest.rbxlx
+```
 
-`me` is `game.Players.LocalPlayer.Character` and `root` is `me.HumanoidRootPart`.
+Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about two minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
+
+It covers speed, teleport, fly, noclip, spin, melee range, teleport hits, bad arguments, floods and traps, and checks that normal walking isn't flagged.
+
+## By hand
+
+Set `mode = "log"` and start a local server with two players.
 
 | Check | Do this on the client | Expect |
 |---|---|---|
-| Speed | `me.Humanoid.WalkSpeed = 60` and run | `speed`, pulled back |
-| Teleport | `root.CFrame += Vector3.new(200, 0, 0)` | `teleport`, pulled back |
-| Fly | `workspace.Gravity = 0` and jump | `fly` |
-| Infinite jump | call `me.Humanoid:ChangeState("Jumping")` while falling from high up | `airjump` |
-| Noclip | `root.CFrame += Vector3.new(6, 0, 0)` through a thin wall | `noclip` |
-| Seat | `seat:Sit(me.Humanoid)` from far away | `seat` |
-| Fling | `root.AssemblyAngularVelocity = Vector3.new(0, 900, 0)` in a loop | `spin` |
-| Tools | parent two tools from Backpack to `me` | `tools` |
-| Trap | `game.ReplicatedStorage.Net.GiveCurrency:FireServer()` | `trap` |
-| Remote flood | fire a guarded remote 200 times | `remote` |
-| Bad arguments | fire a guarded remote with a table or `0/0` | `badargs` |
-| Dead actions | fire a guarded remote with `alive = true` for 5s after dying | `undead` |
-| Reach | make your hit remote claim a far player | `reach` |
-| Silent aim | shoot a player with your gun remote while looking away from them, 10 times | `silentaim` |
-| Aimlock | point the camera at a strafing player's root every frame for 30s | `aimlock` |
-| Wall tracking | same thing with a wall between you | `esp` after a while |
-| Macro | fire a guarded remote with `pattern = true` every 0.2s, 100 times | `robotic` |
-| Client gone | destroy the client script | `timeout` after about a minute |
+| Normal play | ten minutes of jumping, ladders, swimming, seats, tools and dying | no `[AC]` flags |
+| Dashes and teleports | use every movement ability in your game | no flags |
+| Silent aim | shoot a player while looking away, 10 times | `silentaim` |
+| Aimlock | point the camera at a strafing player every frame for 30s | `aimlock` |
+| Client deleted | delete the client script, then shoot and walk around | shots do nothing, `timeout` after a minute |
+| Cooldowns | fire your attack remote every frame | damage only at the weapon's rate |
+| Your remotes | send wrong types, huge numbers, `0/0` and extra arguments | `badargs`, nothing happens |
 
-From the server command bar, check `watchStat` by adding a huge amount to the stat, and `machine` by trying a move that isn't listed.
+Then test with real lag: turn on Network Simulation in Studio at 200ms and play normally again.
 
-Then set `mode = "kick"` and repeat the speed test until you get kicked. Bans and saved history only work in a published game, so test those with an alt in a private server.
+Bans and saved history only work in a published game, so test those with an alt in a private server.

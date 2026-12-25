@@ -9,21 +9,6 @@ local State = Enum.HumanoidStateType
 
 local Character = {}
 
-local function show(s: Body, target: Instance, name: string, value: any)
-	if s.shown[name] ~= value then
-		s.shown[name] = value
-		target:SetAttribute(name, value)
-	end
-end
-
-function Character.publish(s: Body)
-	show(s, s.hum, "ws", s.hum.WalkSpeed)
-	show(s, s.hum, "jp", s.hum.JumpPower)
-	show(s, s.hum, "jh", s.hum.JumpHeight)
-	show(s, s.root, "size", s.root.Size)
-	show(s, s.root, "anchored", s.root.Anchored)
-end
-
 function Character.watch(s: Body)
 	for _, v in s.char:GetChildren() do
 		if v:IsA("Tool") then
@@ -36,6 +21,7 @@ function Character.watch(s: Body)
 		end
 		s.tools += 1
 		local now = os.clock()
+		s.equipped[v] = now
 		if now - s.equipAt > Config.equipWindow then
 			s.equipAt = now
 			s.equips = 0
