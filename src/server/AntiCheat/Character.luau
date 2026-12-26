@@ -61,7 +61,9 @@ function Character.step(s: Body)
 	s.stacked = if s.tools > 1 then s.stacked + 1 else 0
 	if s.stacked >= 3 then
 		s.stacked = 0
-		s.hum:UnequipTools()
+		if Config.mode ~= "log" then
+			s.hum:UnequipTools()
+		end
 		Flags.add(s.plr, "tools", s.tools .. " equipped")
 	end
 end

@@ -46,7 +46,7 @@ function World.prompt(prompt: ProximityPrompt, given: Options?, fn: (Player) -> 
 		if not Guard.calm(plr, prompt, prompt.Name, opts) or not allowed(plr, opts) then
 			return
 		end
-		if not prompt.Enabled then
+		if not prompt.Enabled or not prompt:IsDescendantOf(workspace) then
 			Guard.refuse(plr, "transition", prompt.Name .. " while it's off")
 			return
 		end
@@ -66,8 +66,11 @@ function World.click(detector: ClickDetector, given: Options?, fn: (Player) -> (
 		if not Guard.calm(plr, detector, detector.Name, opts) or not allowed(plr, opts) then
 			return
 		end
-		local range = opts.range or detector.MaxActivationDistance + 5
-		if detector.MaxActivationDistance > 0 and Guard.permit(plr, detector, detector.Name, opts, detector.Parent, range) then
+		local reach = detector.MaxActivationDistance
+		if reach <= 0 or not detector:IsDescendantOf(workspace) then
+			return
+		end
+		if Guard.permit(plr, detector, detector.Name, opts, detector.Parent, opts.range or reach + 5) then
 			fn(plr)
 		end
 	end)

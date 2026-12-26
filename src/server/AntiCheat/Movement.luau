@@ -276,6 +276,10 @@ local function settle(s: Body, cf: CFrame, now: number, ping: number)
 	rebase(s, cf, s.hold)
 end
 
+function Movement.corrects(): boolean
+	return Config.pullBack and Config.mode ~= "log"
+end
+
 local function put(s: Body, cf: CFrame, now: number, ping: number)
 	s.root.CFrame = cf
 	s.root.AssemblyLinearVelocity = Vector3.zero
@@ -622,20 +626,22 @@ local function sit(s: Body, pos: Vector3, seat: Instance?, now: number): string?
 	if seat == s.seat then
 		return nil
 	end
-	local reach = Config.seatReach + s.budget
-	if seat and now >= s.exempt and (pos - s.last).Magnitude > reach and s.stall == 0 then
+	local dist = (pos - s.last).Magnitude
+	local far = seat ~= nil and now >= s.exempt and s.stall == 0 and dist > Config.seatReach + s.budget
+	if seat and far and Movement.corrects() then
 		local weld = seat:FindFirstChild("SeatWeld")
 		if weld then
 			weld:Destroy()
 		end
 		s.hum.Sit = false
-		return string.format("sat from %.0f studs", (pos - s.last).Magnitude)
+		putBack(s, now, s.ping)
+	else
+		s.seat = seat
+		if seat then
+			rebase(s, s.root.CFrame, now)
+		end
 	end
-	s.seat = seat
-	if seat then
-		rebase(s, s.root.CFrame, now)
-	end
-	return nil
+	return if far then string.format("sat from %.0f studs", dist) else nil
 end
 
 local function arrived(s: Body, pos: Vector3, now: number, ping: number): boolean
@@ -656,7 +662,11 @@ local function arrived(s: Body, pos: Vector3, now: number, ping: number): boolea
 	if s.tries > 2 then
 		return true
 	end
-	put(s, goal, now, ping)
+	if Movement.corrects() then
+		put(s, goal, now, ping)
+	else
+		s.hold = now + delay(ping)
+	end
 	return false
 end
 
@@ -681,7 +691,9 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 
 	local cf = s.root.CFrame
 	if not sound(cf) then
-		putBack(s, now, ping)
+		if Movement.corrects() then
+			putBack(s, now, ping)
+		end
 		return "badpos", nil, 1
 	end
 	local pos = cf.Position
@@ -705,7 +717,6 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 	if now >= s.hold then
 		local far = sit(s, pos, seat, now)
 		if far then
-			putBack(s, now, ping)
 			return "seat", far, scale(s, now, ping)
 		end
 	end
@@ -776,7 +787,7 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 		return nil, nil, nil
 	end
 
-	if Config.pullBack and Config.mode ~= "log" then
+	if Movement.corrects() then
 		putBack(s, now, ping)
 	else
 		s.goal = nil

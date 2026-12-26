@@ -63,7 +63,7 @@ end
 
 function Automation.react(plr: Player, startedAt: number)
 	local took = os.clock() - startedAt - math.min(plr:GetNetworkPing(), 0.4)
-	if took > 1 then
+	if math.abs(took) > 1 then
 		return
 	end
 	local list = reactions[plr]

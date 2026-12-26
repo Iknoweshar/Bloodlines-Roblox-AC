@@ -22,6 +22,8 @@ Server-side anti-cheat for Roblox, written in Luau. The server decides everythin
 
 Kick and ban messages only show a random code like `P@47`. The real reason goes to the server output and to the private ban notes.
 
+Bans also cover alt accounts, and on PC and Mac they block the device for a day. Turn that off with `banAlts` and `banDevice`. To lift a ban early, use `Players:UnbanAsync`, because unbanning from the Creator Hub leaves the device blocked.
+
 Three movement offences in 8 seconds also freezes the player for 2 seconds. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
 
 ## Setup
@@ -33,7 +35,7 @@ Three movement offences in 8 seconds also freezes the player for 2 seconds. If h
 
 | Mode | Does |
 |---|---|
-| `log` | Only prints. Never moves or punishes anyone, but bad attacks and remote calls are still refused |
+| `log` | Only prints. Players are never moved, stopped or punished, but bad attacks and remote calls are still refused |
 | `restrict` | Pulls back and restricts, never kicks |
 | `kick` | Kicks too |
 | `ban` | Kicks and bans. Roblox wants your game's rules posted where players can read them first |
@@ -97,9 +99,9 @@ AntiCheat.guard(shootRemote, { args = { Check.vector(), Check.direction }, rate 
 end)
 ```
 
-The name matches the Tool's name. The client only says "I attacked", never who got hit or for how much. For guns, send the camera's position and the direction of the crosshair. First person, third person and firing from the muzzle all work.
+The name matches the Tool's name, and players can only hold one at a time. The client only says "I attacked", never who got hit or for how much. For guns, send the camera's position and the direction of the crosshair. First person, third person and firing from the muzzle all work.
 
-Tag NPCs with `AntiCheatTarget` so swords can hit them. Players on the same team can't hurt each other unless you change that with `setEnemy`. For auto-parry, call `AntiCheat.react(player, attackStartedAt)` whenever a parry lands.
+Tag NPCs with `AntiCheatTarget` so swords can hit them. Players on the same team can't hurt each other unless you change that with `setEnemy`. To catch auto-parry, save `os.clock()` on the server when an attack starts and call `AntiCheat.react(player, thatTime)` when it gets parried.
 
 ## Movement
 
@@ -108,6 +110,8 @@ AntiCheat.teleport(player, CFrame.new(0, 10, 0))
 AntiCheat.boost(player, { studs = 30, seconds = 0.3 })
 AntiCheat.boost(player, { up = 25, seconds = 0.3 })
 ```
+
+Moving a character from a server script with `PivotTo` works too, but `AntiCheat.teleport` is the safer choice.
 
 Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client counts as cheating. Use `boost` for dashes and launches, since it only allows what you give it. `allow(player, seconds)` turns the checks off completely, so avoid it.
 
@@ -118,6 +122,8 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 | Doors that only open on the client | Tag the parts `AntiCheatIgnore` |
 | Loose crates or rafts players stand on | `AntiCheat.own(object)`, or whoever is nearest controls them |
 | Seats you put players in from far away | `AntiCheat.allow(player, 1)` right before |
+| Tools with a `BodyVelocity` or `LinearVelocity` in them | Turn it off when it isn't being used, checks are looser while it's on |
+| Explosions that throw players | Parent them straight to `workspace` |
 | Vehicles over 250 studs a second | Raise `seatSpeed`, or set `maxSpeed` as an attribute on the seat |
 | Tap to shoot on phones | `tapToShoot = true` |
 | A camera over 140 studs from the player | Raise `cameraReach` |
@@ -131,12 +137,12 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 | `canHit(player, target, range)` | Range and wall check for your own melee code |
 | `canUse(player, tool, cooldown)` | Cooldown for tools that aren't weapons |
 | `reload(player, tool)`, `ammo(player, name)` | Reloading and what's left |
-| `flag(player, reason, info)` | Add points from your own checks |
+| `flag(player, reason, info)` | Add points from your own checks. Half a point each, unless you add the reason to `detections` in the config |
 | `onFlag(fn)` | Runs on every flag, for webhooks or admin panels |
 | `report(player)`, `score(player)`, `restricted(player)` | What it knows about someone |
 | `unguarded()` | Lists remotes, prompts and click detectors nothing checks |
 
-Every detection's weight is in `Config.luau`. Setting one to 0 turns it off.
+Every detection's weight is in `Config.luau`. Setting one to 0 stops it from scoring. Bad movement still gets pulled back unless you also set `pullBack = false`.
 
 ## BanMe
 

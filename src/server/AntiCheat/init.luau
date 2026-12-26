@@ -134,7 +134,9 @@ local function step(plr: Player, now: number)
 		if stuck then
 			drop(plr)
 			Flags.add(plr, "body")
-			task.spawn(plr.LoadCharacterAsync, plr)
+			if Config.mode ~= "log" then
+				task.spawn(plr.LoadCharacterAsync, plr)
+			end
 		end
 		return
 	end
@@ -145,7 +147,7 @@ local function step(plr: Player, now: number)
 		local shaken = reason == "spin" or reason == "fling" or reason == "badpos"
 		if shaken or not Movement.disturbed(s, now) then
 			Flags.add(plr, reason, info, scale)
-			if scale == 1 and Config.pullBack and Config.mode ~= "log" then
+			if scale == 1 and Movement.corrects() then
 				Movement.offence(s, now)
 			end
 		end
