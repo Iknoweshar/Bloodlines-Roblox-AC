@@ -79,6 +79,7 @@ function Punish.ban(plr: Player, label: string, incidents: { Types.Incident })
 			DisplayReason = string.sub(text, 1, 400),
 			PrivateReason = string.sub(code .. " " .. label .. ": " .. evidence(incidents), 1, 1000),
 			ExcludeAltAccounts = not Config.banAlts,
+			ApplyDeviceBlock = Config.banDevice,
 			ApplyToUniverse = true,
 		})
 	end)

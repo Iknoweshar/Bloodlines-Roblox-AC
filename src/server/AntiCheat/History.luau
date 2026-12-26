@@ -1,4 +1,5 @@
 local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
 
 local Config = require(script.Parent.Config)
 
@@ -8,6 +9,7 @@ type Record = { kicks: { number }, long: number, at: number }
 
 local History = {}
 local records: { [Player]: Record } = {}
+local kicked: { [Player]: number } = {}
 local saving = 0
 
 local opened, store = pcall(function()
@@ -39,44 +41,52 @@ local function clean(raw: any): Record
 	}
 end
 
+local function faded(r: Record): number
+	return math.max(0, r.long - (os.time() - r.at) * Config.longDecay)
+end
+
+local function try(what: string, fn: () -> any): (boolean, any)
+	local ok, got = false, nil
+	for i = 1, 3 do
+		ok, got = pcall(fn)
+		if ok then
+			return true, got
+		elseif i < 3 then
+			task.wait(i)
+		end
+	end
+	warn(string.format("[AC] history %s failed: %s", what, tostring(got)))
+	return false, nil
+end
+
 local function update(userId: number, change: (Record) -> ())
 	if not opened then
 		return
 	end
 	saving += 1
-	for try = 1, 3 do
-		local ok, err = pcall(function()
-			store:UpdateAsync("u" .. userId, function(raw)
-				local r = clean(raw)
-				change(r)
-				return r
-			end)
+	try("save", function()
+		return store:UpdateAsync("u" .. userId, function(raw)
+			local r = clean(raw)
+			change(r)
+			return r
 		end)
-		if ok then
-			break
-		end
-		if try == 3 then
-			warn("[AC] history save failed: " .. tostring(err))
-		else
-			task.wait(try)
-		end
-	end
+	end)
 	saving -= 1
 end
 
 function History.load(plr: Player): number
-	local raw = nil
-	if opened then
-		local ok, got = pcall(function()
-			return store:GetAsync("u" .. plr.UserId)
-		end)
-		raw = if ok then got else nil
+	if not opened then
+		return 0
+	end
+	local ok, raw = try("load", function()
+		return store:GetAsync("u" .. plr.UserId)
+	end)
+	if not ok or not plr.Parent then
+		return 0
 	end
 	local r = clean(raw)
-	if plr.Parent then
-		records[plr] = r
-	end
-	return math.max(0, r.long - (os.time() - r.at) * Config.longDecay)
+	records[plr] = r
+	return faded(r)
 end
 
 function History.kicks(plr: Player): number
@@ -85,26 +95,35 @@ function History.kicks(plr: Player): number
 end
 
 function History.addKick(plr: Player)
-	local now = os.time()
+	local at = os.time()
+	if plr.Parent then
+		kicked[plr] = at
+		return
+	end
 	task.spawn(update, plr.UserId, function(r)
-		table.insert(r.kicks, now)
+		table.insert(r.kicks, at)
 	end)
 end
 
 function History.leave(plr: Player, long: number)
-	local before = records[plr]
+	local loaded, kick = records[plr], kicked[plr]
 	records[plr] = nil
-	if long > 1 or (before and before.long > 1) then
-		task.spawn(update, plr.UserId, function(r)
-			r.long = long
-			r.at = os.time()
-		end)
+	kicked[plr] = nil
+	if not kick and long <= 1 and (not loaded or loaded.long <= 1) then
+		return
 	end
+	task.spawn(update, plr.UserId, function(r)
+		r.long = if loaded then long else faded(r) + long
+		r.at = os.time()
+		if kick then
+			table.insert(r.kicks, kick)
+		end
+	end)
 end
 
 function History.flush()
 	local stop = os.clock() + 20
-	while saving > 0 and os.clock() < stop do
+	while saving > 0 and os.clock() < stop and not RunService:IsStudio() do
 		task.wait(0.1)
 	end
 end

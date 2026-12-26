@@ -1,35 +1,44 @@
 # High Advanced Roblox AC
 
-Server-side anti-cheat for Roblox, written in Luau. The client never decides anything, never reports on itself, and deleting it only takes away your ability to shoot.
+Server-side anti-cheat for Roblox, written in Luau. The server decides everything. The client half only sends where the player is aiming and answers one remote. It has no detection code in it, so there are no client checks to bypass, and deleting it just stops you shooting.
 
 ## How it works
 
-**Prevention comes first.** These are always on, whatever `mode` is set to:
+**Blocking comes first:**
 
 - Movement the server can't explain gets pulled back
 - Attacks only count from a position the server has verified, so teleporting in to hit someone does nothing
 - The server works out hits, damage, cooldowns, ammo, reloads and range by itself
-- Remotes refuse bad arguments, wrong permissions, wrong states, cooldown skips and floods
+- Remotes, prompts, click detectors and touches are refused when the arguments, distance, state or timing are wrong
 
-**Punishment is separate.** Detections add points to a layer (movement, physics, character, remote, state, automation, aim, session). Layers that agree count for more. Points drain over time, and a slower record survives rejoining.
+**Punishment is separate.** Detections add points to a layer (movement, physics, character, remote, state, automation, aim, session). Layers that agree count for more. Points drain over time, a first movement offence barely counts, and a slower record survives rejoining.
 
 | Score | Response |
 |---|---|
 | 5 | Warn |
 | 9 | Restrict: guarded remotes and attacks stop for 30s |
 | 14 | Kick |
-| 14 on two separate layers, or two kicks in the last 7 days | Ban: 1 day, 7 days, 30 days, permanent |
+| 14 with two layers on 3 or more, or after two kicks in 7 days | Ban: 1 day, 7 days, 30 days, permanent |
 
-Kick and ban messages only show a random code like `P@47`. The real reason goes to the server output, and to the private ban notes.
+Kick and ban messages only show a random code like `P@47`. The real reason goes to the server output and to the private ban notes.
 
-Three movement offences in 8 seconds also freezes the player on the server for 2 seconds. Punishments pause if a big part of the server gets flagged at once.
+Three movement offences in 8 seconds also freezes the player for 2 seconds. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
 
 ## Setup
 
 1. `rojo serve`
-2. **Turn on Server Authority if your game supports it.** Select Workspace in Studio and set `AuthorityMode` to `Server`. Roblox then simulates movement on the server, which beats any movement check a script can do. Test your game after, since custom movement has to be written for it. The anti-cheat detects it and hands movement over to the engine
-3. Pass every remote through `guard`. Any it finds without one get listed in the output when the server starts
-4. Set `mode` in `Config.luau` to `log`, `restrict`, `kick` or `ban`. It starts on `restrict`. Follow [TESTING.md](TESTING.md) before using `kick` or `ban`
+2. **Turn on Server Authority if your game supports it.** Select Workspace in Studio and set `AuthorityMode` to `Server`. Roblox then simulates movement on the server, which beats any movement check a script can do. Custom movement has to be written for it, so test your game after. The anti-cheat notices and leaves movement to the engine
+3. Put every remote, prompt and click detector through the functions below. Any it finds without one get listed in the output when the server starts
+4. Set `mode` in `Config.luau`. It starts on `restrict`
+
+| Mode | Does |
+|---|---|
+| `log` | Only prints. Never moves or punishes anyone, but bad attacks and remote calls are still refused |
+| `restrict` | Pulls back and restricts, never kicks |
+| `kick` | Kicks too |
+| `ban` | Kicks and bans. Roblox wants your game's rules posted where players can read them first |
+
+Go through [TESTING.md](TESTING.md) before using `kick` or `ban`.
 
 ## Remotes
 
@@ -50,12 +59,28 @@ AntiCheat.guard(buyRemote, {
 	when = round.is("lobby"),
 	near = function() return workspace.Shop.Counter end,
 	range = 12,
-	allow = function(player) return not player:GetAttribute("Banned") end,
 }, function(player, item, amount)
 end)
 ```
 
-`args` is required. Refused calls on cooldown, while dead or in the wrong state aren't flagged, because normal players spam buttons. Add `strict = true` if your client already blocks those.
+`args` is required. Calls on cooldown, while dead or when `when` says no are refused quietly, because normal players spam buttons. Add `strict = true` if your client already blocks those, and they get flagged as well. Use `allow` for things a normal player can never send, like admin remotes. That one always flags.
+
+## Prompts, clicks and touches
+
+```lua
+AntiCheat.prompt(chest.Prompt, { cooldown = 1, when = round.is("match") }, function(player)
+end)
+
+AntiCheat.click(button.ClickDetector, {}, function(player)
+end)
+
+AntiCheat.touch(checkpoint, { range = 8 }, function(player)
+end)
+```
+
+Exploiters can fire all three from anywhere. Roblox only checks the distance on a prompt's `Triggered`, and checks nothing at all on click detectors. Keep them on anchored parts, or they can be dragged over.
+
+A cheater can also just not touch things, so don't rely on `Touched` for kill bricks or finish lines. Check `AntiCheat.position(player)` instead.
 
 ## Combat
 
@@ -72,7 +97,9 @@ AntiCheat.guard(shootRemote, { args = { Check.vector(), Check.direction }, rate 
 end)
 ```
 
-The name matches the Tool's name. The client only says "I attacked", never who got hit or for how much. Tag NPCs with `AntiCheatTarget` so swords can hit them. For auto-parry, call `AntiCheat.react(player, attackStartedAt)` whenever a parry lands.
+The name matches the Tool's name. The client only says "I attacked", never who got hit or for how much. For guns, send the camera's position and the direction of the crosshair. First person, third person and firing from the muzzle all work.
+
+Tag NPCs with `AntiCheatTarget` so swords can hit them. Players on the same team can't hurt each other unless you change that with `setEnemy`. For auto-parry, call `AntiCheat.react(player, attackStartedAt)` whenever a parry lands.
 
 ## Movement
 
@@ -82,25 +109,49 @@ AntiCheat.boost(player, { studs = 30, seconds = 0.3 })
 AntiCheat.boost(player, { up = 25, seconds = 0.3 })
 ```
 
-Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client counts as cheating. Use `boost` for dashes and launches, since it only allows what you give it. `allow(player, seconds)` turns checks off completely, so avoid it.
+Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client counts as cheating. Use `boost` for dashes and launches, since it only allows what you give it. `allow(player, seconds)` turns the checks off completely, so avoid it.
 
-## Other tools
+| If your game has | Do this |
+|---|---|
+| Double jumps | `airJumps = 1` in the config |
+| Sprinting set by the client | Move it to the server, or set `clientSpeed` to the top speed |
+| Doors that only open on the client | Tag the parts `AntiCheatIgnore` |
+| Loose crates or rafts players stand on | `AntiCheat.own(object)`, or whoever is nearest controls them |
+| Seats you put players in from far away | `AntiCheat.allow(player, 1)` right before |
+| Vehicles over 250 studs a second | Raise `seatSpeed`, or set `maxSpeed` as an attribute on the seat |
+| Tap to shoot on phones | `tapToShoot = true` |
+| A camera over 140 studs from the player | Raise `cameraReach` |
 
-`watchStat`, `own`, `position`, `canHit`, `canUse`, `reload`, `ammo`, `setEnemy`, `report`, `onFlag`, `unguarded`
+## Everything else
+
+| Function | Does |
+|---|---|
+| `position(player)` | Where they are, or nil if the server doesn't believe it |
+| `watchStat(player, value, perMinute)` | Flags gains above that rate. Call it after their data loads and leave room for purchases |
+| `canHit(player, target, range)` | Range and wall check for your own melee code |
+| `canUse(player, tool, cooldown)` | Cooldown for tools that aren't weapons |
+| `reload(player, tool)`, `ammo(player, name)` | Reloading and what's left |
+| `flag(player, reason, info)` | Add points from your own checks |
+| `onFlag(fn)` | Runs on every flag, for webhooks or admin panels |
+| `report(player)`, `score(player)`, `restricted(player)` | What it knows about someone |
+| `unguarded()` | Lists remotes, prompts and click detectors nothing checks |
+
+Every detection's weight is in `Config.luau`. Setting one to 0 turns it off.
 
 ## BanMe
 
-Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick (in `restrict` mode, a 30s restriction). In `ban` mode, a second kick within 7 days becomes a ban. Lag, crashes and phones in the background stop both, so they don't count.
+Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick. Lag, crashes and phones in the background stop both, so they don't count.
 
-The reply also carries a quick check for hooked functions and redirected raycasts. That part is only a hint, and never punishes anyone by itself. Never put anything important behind it.
+It only catches scripts that block it. Anyone who lets it through isn't noticed by this.
 
 ## Limits
 
-- Someone who answers `BanMe` correctly instead of blocking it won't be caught by it
-
-- Nothing in Luau stops an executor from injecting
-- With Server Authority off, players still own their movement. Going slightly over the speed limit, or gaining a few studs before being pulled back, is possible
-- Aim checks are evidence, not proof. Smoothed aimbots can pass as a good player, and ESP is only noticed when someone follows players through walls
-- Touch players skip the silent aim check, and a client can pretend to be on touch
-- Vehicles only get speed, teleport and wall checks
-- Anything you don't put through `guard`, `attack` or `teleport` isn't protected
+- Nothing in Luau stops an executor from injecting, and current ones hide their hooks from scripts. That's why nothing here looks for hooks
+- A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
+- Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
+- With Server Authority off, players own their movement. Going slightly over the speed limit, or gaining a few studs before being pulled back, is possible
+- Vehicles only get speed, teleport and wall checks, so a flying car isn't caught
+- Someone whose connection freezes for a second or more will sometimes get pulled back to where they were
+- DragDetectors aren't covered
+- Anything you don't put through the functions above isn't protected
+- It was tuned in a simulator, so start your own game on `log` and check the output before punishing anyone

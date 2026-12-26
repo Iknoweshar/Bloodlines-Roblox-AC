@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 
 local Config = require(script.Parent.Config)
+local Crowd = require(script.Parent.Crowd)
 local Flags = require(script.Parent.Flags)
 local Movement = require(script.Parent.Movement)
 local Net = require(script.Parent.Net)
@@ -9,11 +10,15 @@ local Types = require(script.Parent.Types)
 type Body = Types.Body
 type Look = { t: number, from: Vector3, dir: Vector3, touch: boolean }
 type Shot = { t: number, pos: Vector3, slack: number }
-type Focus = { body: Body, n: number, travel: number, way: Vector3, hidden: number, hiddenTravel: number, wall: boolean }
+type Focus = { body: Body, n: number, travel: number, way: Vector3, hidden: number, hiddenFrom: Vector3, wall: boolean }
+type Result = { target: Model?, head: boolean, position: Vector3 }
 type Aimer = {
 	looks: { Look },
 	last: number,
+	seen: number,
 	since: number,
+	calls: number,
+	countedAt: number,
 	focus: Focus?,
 	scan: number,
 	shots: { Shot },
@@ -40,6 +45,7 @@ local TOP = 0.6
 local Aim = {}
 
 local aimers: { [Player]: Aimer } = {}
+local heard = false
 local bodies: { [Player]: Body } = {}
 
 function Aim.isEnemy(plr: Player, other: Player): boolean
@@ -63,10 +69,15 @@ end
 local function aimerFor(plr: Player): Aimer
 	local a = aimers[plr]
 	if not a then
-		a = {
+		local fresh: Aimer = {
 			looks = {},
 			last = 0,
+			seen = 0,
 			since = 0,
+			calls = 0,
+			countedAt = 0,
+			focus = nil,
+			snap = nil,
 			scan = 0,
 			shots = {},
 			fired = -math.huge,
@@ -83,7 +94,8 @@ local function aimerFor(plr: Player): Aimer
 			clean = 0,
 			marks = {},
 		}
-		aimers[plr] = a
+		aimers[plr] = fresh
+		return fresh
 	end
 	return a
 end
@@ -148,6 +160,20 @@ local function locked(a: Aimer, body: Body, count: number): (boolean, number)
 	return precise(best, far, Config.lockStuds, Config.lockDegrees), best
 end
 
+local function clear(from: Vector3, to: Vector3, params: RaycastParams): boolean
+	for _ = 1, 10 do
+		local hit = workspace:Raycast(from, to - from, params)
+		if not hit then
+			return true
+		end
+		if hit.Instance.CanCollide and hit.Instance.Transparency <= 0.2 then
+			return false
+		end
+		params:AddToFilter(hit.Instance)
+	end
+	return true
+end
+
 local function visible(s: Body, other: Body, look: Look): boolean
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -155,18 +181,15 @@ local function visible(s: Body, other: Body, look: Look): boolean
 	params.IgnoreWater = true
 	local target = other.root.Position
 	for _, from in { look.from, s.root.Position + HEAD } do
-		for _, to in { target, target + HEAD } do
-			local hit = workspace:Raycast(from, to - from, params)
-			if not hit or hit.Instance.Transparency > 0.2 then
-				return true
-			end
+		if clear(from, target, params) or clear(from, target + HEAD, params) then
+			return true
 		end
 	end
 	return false
 end
 
 local function findFocus(plr: Player, look: Look): Focus?
-	local best, pick, way = Config.focusDegrees, nil, nil
+	local best, pick, way = Config.focusDegrees, nil :: Body?, Vector3.zero
 	for other, body in bodies do
 		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
 			local to = body.root.Position - look.from
@@ -182,7 +205,7 @@ local function findFocus(plr: Player, look: Look): Focus?
 	if not pick then
 		return nil
 	end
-	return { body = pick, n = 0, travel = 0, way = way :: any, hidden = 0, hiddenTravel = 0, wall = false }
+	return { body = pick, n = 0, travel = 0, way = way, hidden = 0, hiddenFrom = way, wall = false }
 end
 
 local function follow(plr: Player, a: Aimer, s: Body, look: Look, dt: number)
@@ -221,20 +244,19 @@ local function follow(plr: Player, a: Aimer, s: Body, look: Look, dt: number)
 	if f.wall then
 		near, away = bestMiss(body, look)
 	end
-	if math.deg(math.atan2(near, away)) < Config.hiddenDegrees then
+	if math.deg(math.atan2(near, away)) >= Config.hiddenDegrees then
+		f.hidden = 0
+	else
+		if f.hidden == 0 then
+			f.hiddenFrom = way
+		end
 		f.hidden += dt
-		f.hiddenTravel += turned
-		if f.hidden >= Config.hiddenTime and f.hiddenTravel >= Config.hiddenTravel then
-			local info = string.format("%.0f studs behind cover", dist)
+		if f.hidden >= Config.hiddenTime and angle(f.hiddenFrom, way) >= Config.hiddenTravel then
 			f.hidden = 0
-			f.hiddenTravel = 0
 			if mark(a, "esp", look.t, Config.hiddenCount, 300) then
-				Flags.add(plr, "esp", info)
+				Flags.add(plr, "esp", string.format("%.0f studs behind cover", dist))
 			end
 		end
-	else
-		f.hidden = 0
-		f.hiddenTravel = 0
 	end
 
 	if f.n >= Config.lockSamples then
@@ -321,42 +343,47 @@ local function flicked(plr: Player, a: Aimer, look: Look)
 	end
 end
 
-local function agrees(a: Aimer, shot: Shot): boolean?
-	local seen = false
-	for i, look in a.looks do
-		if math.abs(look.t - shot.t) <= 0.3 then
-			if look.touch then
-				return nil
-			end
-			seen = true
-			local before = a.looks[i - 1] or look
-			for part = 0, 1, 0.25 do
-				local dir = before.dir:Lerp(look.dir, part)
-				if dir.Magnitude > 0.1 and offRay(shot.pos, before.from:Lerp(look.from, part), dir.Unit) <= shot.slack then
-					return true
-				end
-			end
+local function points(before: Look, look: Look, shot: Shot): boolean
+	if look.touch and Config.tapToShoot then
+		return angle((shot.pos - look.from).Unit, look.dir) < 60
+	end
+	for part = 0, 1, 0.25 do
+		local dir = before.dir:Lerp(look.dir, part)
+		if dir.Magnitude > 0.1 and offRay(shot.pos, before.from:Lerp(look.from, part), dir.Unit) <= shot.slack then
+			return true
 		end
 	end
-	return if seen then false else nil
+	return false
+end
+
+local function agrees(a: Aimer, shot: Shot): boolean
+	local seen, latest = false, nil :: Look?
+	for i, look in a.looks do
+		if math.abs(look.t - shot.t) <= 0.3 then
+			seen = true
+			if points(a.looks[i - 1] or look, look, shot) then
+				return true
+			end
+		elseif look.t < shot.t then
+			latest = look
+		end
+	end
+	return not seen and latest ~= nil and points(latest, latest, shot)
 end
 
 local function settle(plr: Player, a: Aimer, now: number)
 	while a.shots[1] and now - a.shots[1].t > 0.25 do
-		local match = agrees(a, table.remove(a.shots, 1) :: Shot)
-		if match ~= nil then
-			a.hits += 1
-			if not match then
-				a.wrong += 1
-			end
-			if a.wrong >= Config.silentCount and a.wrong >= a.hits * Config.silentShare then
-				Flags.add(plr, "silentaim", string.format("%d of %d hits off the crosshair", a.wrong, a.hits))
-				a.hits = 0
-				a.wrong = 0
-			elseif a.hits >= 20 then
-				a.hits = 0
-				a.wrong = 0
-			end
+		a.hits += 1
+		if not agrees(a, table.remove(a.shots, 1) :: Shot) then
+			a.wrong += 1
+		end
+		if a.wrong >= Config.silentCount and a.wrong >= a.hits * Config.silentShare then
+			Flags.add(plr, "silentaim", string.format("%d of %d hits off the crosshair", a.wrong, a.hits))
+			a.hits = 0
+			a.wrong = 0
+		elseif a.hits >= 20 then
+			a.hits = 0
+			a.wrong = 0
 		end
 	end
 end
@@ -368,30 +395,39 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 	end
 	local now = os.clock()
 	local a = aimerFor(plr)
-	if now - a.last < 0.04 then
+	if now - a.countedAt > 1 then
+		a.countedAt = now
+		a.calls = 0
+	end
+	a.calls += 1
+	if a.calls == Config.aimRate then
+		Flags.add(plr, "remote", "Aim spam")
+	end
+	if now - a.seen < 0.04 then
 		return
 	end
+	if now - a.seen > 1 then
+		a.since = now
+	end
+	a.seen = now
+	heard = true
 	if not finite(from) or not finite(dir) or math.abs(dir.Magnitude - 1) > 0.01 then
-		a.last = now
 		Flags.add(plr, "badargs", "Aim")
 		return
 	end
-	if now - a.last > 1 then
-		a.since = now
-	end
-	local dt = math.min(now - a.last, 0.3)
-	a.last = now
 	if (from - s.root.Position).Magnitude > Config.cameraReach then
 		a.focus = nil
 		return
 	end
+	local dt = math.min(now - a.last, 0.3)
+	a.last = now
 
 	local look = { t = now, from = from, dir = dir, touch = touch == true }
-	local before = a.looks[#a.looks]
+	local before: Look? = a.looks[#a.looks]
 	if before and now - before.t > 1 then
 		table.clear(a.looks)
 		a.focus = nil
-		before = nil :: any
+		before = nil
 	end
 	table.insert(a.looks, look)
 	if #a.looks > LOOKS then
@@ -407,7 +443,7 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 end
 
 local function rewind(body: Body, from: Vector3, dir: Vector3, now: number, back: number): (number?, boolean)
-	local best, along, head = math.huge, nil, false
+	local best, along, head = math.huge, nil :: number?, false
 	for lag = 0, back, 0.05 do
 		local pos = Movement.at(body, now - lag)
 		if pos then
@@ -446,7 +482,23 @@ local function score(plr: Player, a: Aimer, victim: Body?, head: boolean)
 	end
 end
 
-function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: number?, spread: number? }?)
+local function humanoid(part: Instance): Model?
+	local _, model = Crowd.humanoid(part)
+	return model
+end
+
+local function trace(from: Vector3, to: Vector3, params: RaycastParams): RaycastResult?
+	for _ = 1, 10 do
+		local hit = workspace:Raycast(from, to - from, params)
+		if not hit or hit.Instance == workspace.Terrain or hit.Instance.CanCollide or humanoid(hit.Instance) then
+			return hit
+		end
+		params:AddToFilter(hit.Instance)
+	end
+	return nil
+end
+
+function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: number?, spread: number? }?): Result?
 	local s = bodies[plr]
 	if not s or s.hum.Health <= 0 or Flags.restricted(plr) then
 		return nil
@@ -471,27 +523,32 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 		end
 		return nil
 	end
+	a.blind = math.max(0, a.blind - 0.2)
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			params:AddToFilter(other.Character)
+		end
+	end
+
 	local ping = math.min(plr:GetNetworkPing(), 0.4)
-	if math.min((at - from).Magnitude, Movement.nearest(s, from, now - 0.3 - ping)) > Config.muzzleReach then
-		Flags.add(plr, "origin", string.format("%.0f studs away", (from - at).Magnitude))
+	local eye = at + HEAD
+	local off = math.min((at - from).Magnitude, Movement.near(s, from, now, ping))
+	local camera = off > Config.muzzleReach
+	if off > Config.cameraReach then
+		Flags.add(plr, "origin", string.format("%.0f studs away", off))
+		return nil
+	elseif camera then
+		from += dir * math.max(0, (at - from):Dot(dir))
+	elseif trace(eye, from, params) then
 		return nil
 	end
 
 	local range = if opts and opts.range then opts.range else 500
-	local chars: { Instance } = { s.char }
-	for _, body in bodies do
-		table.insert(chars, body.char)
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = chars
-	local start = at + HEAD
-	if workspace:Raycast(start, from - start, params) then
-		return nil
-	end
-	local hit = workspace:Raycast(from, dir * range, params)
+	local hit = trace(from, from + dir * range, params)
 	local limit = if hit then (hit.Position - from).Magnitude else range
-
 	local victim: Body?, head = nil, false
 	for other, body in bodies do
 		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
@@ -502,9 +559,17 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 		end
 	end
 
+	local pos = from + dir * limit
+	local model = if hit and not victim then humanoid(hit.Instance) else nil
+	if camera then
+		local block = trace(eye, pos, params)
+		if block and (victim or humanoid(block.Instance) ~= model) then
+			victim, model, pos = nil, nil, block.Position
+		end
+	end
+
 	a.fired = now
 	score(plr, a, victim, head)
-	local pos = from + dir * limit
 	if victim then
 		local spread = if opts and opts.spread then math.tan(math.rad(opts.spread)) else 0
 		table.insert(a.shots, {
@@ -517,22 +582,21 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 		end
 		return { target = victim.char, head = head, position = pos }
 	end
+	return { target = model, head = model ~= nil and hit ~= nil and hit.Instance.Name == "Head", position = pos }
+end
 
-	local model = hit and hit.Instance:FindFirstAncestorOfClass("Model")
-	if model and model:FindFirstChildOfClass("Humanoid") then
-		return { target = model, head = hit.Instance.Name == "Head", position = hit.Position }
-	end
-	return { target = nil, head = false, position = pos }
+function Aim.heard(): boolean
+	return heard
 end
 
 function Aim.lastSeen(plr: Player): number
 	local a = aimers[plr]
-	return if a then a.last else 0
+	return if a then a.seen else 0
 end
 
 function Aim.steady(plr: Player, now: number): number
 	local a = aimers[plr]
-	return if a and now - a.last < 1 then now - a.since else 0
+	return if a and now - a.seen < 1 then now - a.since else 0
 end
 
 function Aim.setEnemy(fn: (Player, Player) -> boolean)

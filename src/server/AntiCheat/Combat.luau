@@ -5,6 +5,8 @@ local Aim = require(script.Parent.Aim)
 local Config = require(script.Parent.Config)
 local Flags = require(script.Parent.Flags)
 local Movement = require(script.Parent.Movement)
+local Rate = require(script.Parent.Rate)
+local Surroundings = require(script.Parent.Surroundings)
 local Types = require(script.Parent.Types)
 
 type Body = Types.Body
@@ -24,15 +26,17 @@ export type Weapon = {
 	when: ((Player) -> boolean)?,
 	damageFor: ((Player, Model, number) -> number)?,
 }
-type State = { ready: number, ammo: number, reloading: number, early: { number } }
+type State = { ready: number, ammo: number?, reload: number?, early: { number } }
 type Hit = { target: Model, head: boolean, damage: number }
+
+local HEAD = Vector3.new(0, 1.5, 0)
 
 local Combat = {}
 local bodies: { [Player]: Body } = {}
 local weapons: { [string]: Weapon } = {}
 local states: { [Player]: { [string]: State } } = {}
 
-local function stateFor(plr: Player, name: string, ammo: number?): State
+local function stateFor(plr: Player, name: string): State
 	local mine = states[plr]
 	if not mine then
 		mine = {}
@@ -40,18 +44,19 @@ local function stateFor(plr: Player, name: string, ammo: number?): State
 	end
 	local st = mine[name]
 	if not st then
-		st = { ready = 0, ammo = ammo or 0, reloading = 0, early = {} }
-		mine[name] = st
+		local fresh: State = { ready = 0, ammo = nil, reload = nil, early = {} }
+		mine[name] = fresh
+		return fresh
 	end
 	return st
 end
 
 local function cooled(plr: Player, st: State, name: string, cooldown: number, now: number, strict: boolean?): boolean
-	if now >= st.ready - math.min(0.1, cooldown * 0.1) then
-		st.ready = math.max(now, st.ready) + cooldown
+	if Rate.open(st.ready, now) then
+		st.ready = Rate.after(st.ready, now, cooldown)
 		return true
 	end
-	if strict and st.ready - now > cooldown * 0.5 then
+	if strict and st.ready - now > cooldown * 0.5 + 0.15 then
 		table.insert(st.early, now)
 		while now - st.early[1] > Config.refuseWindow do
 			table.remove(st.early, 1)
@@ -64,12 +69,38 @@ local function cooled(plr: Player, st: State, name: string, cooldown: number, no
 	return false
 end
 
+local function reloaded(st: State, w: Weapon, equipped: number, now: number)
+	local began = st.reload
+	if not began then
+		return
+	end
+	if equipped > began then
+		st.reload = nil
+	elseif Rate.open(began + (w.reload or 0), now) then
+		st.reload = nil
+		st.ammo = nil
+	end
+end
+
 local function clear(s: Body, target: Model, from: Vector3, to: Vector3): boolean
+	local skip: { Instance } = { target }
+	for _, plr in Players:GetPlayers() do
+		if plr.Character then
+			table.insert(skip, plr.Character)
+		end
+	end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { s.char, target }
+	params.FilterDescendantsInstances = skip
 	params.RespectCanCollide = true
+	params.CollisionGroup = s.root.CollisionGroup
 	return workspace:Raycast(from, to - from, params) == nil
+		or workspace:Raycast(from + HEAD, to - from, params) == nil
+end
+
+local function measure(char: Model, from: Vector3): (number, Vector3)
+	local cf, size = char:GetBoundingBox()
+	return Surroundings.gap(cf, size, from), cf.Position
 end
 
 local function holding(plr: Player, tool: any): Body?
@@ -84,12 +115,12 @@ local function holding(plr: Player, tool: any): Body?
 end
 
 local function swing(plr: Player, s: Body, w: Weapon, from: Vector3, now: number): { Hit }
-	local found = {}
+	local found: { { char: Model, dist: number } } = {}
 	local look = s.root.CFrame.LookVector
 	local limit = math.cos(math.rad(math.min(180, (w.angle or 120) / 2 + 15)))
 	local back = now - 0.2 - math.min(plr:GetNetworkPing(), 0.4)
 
-	local function try(char: Model, pos: Vector3, dist: number)
+	local function try(char: Model, dist: number, pos: Vector3)
 		if dist > w.range + 2 then
 			return
 		end
@@ -104,21 +135,20 @@ local function swing(plr: Player, s: Body, w: Weapon, from: Vector3, now: number
 
 	for other, body in bodies do
 		if other ~= plr and body.hum.Health > 0 and Aim.isEnemy(plr, other) then
-			try(body.char, body.last, Movement.nearest(body, from, back))
+			try(body.char, Movement.nearest(body, from, back))
 		end
 	end
 	for _, char in CollectionService:GetTagged(Config.targetTag) do
 		local hum = char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health > 0 then
-			local pos = char:GetPivot().Position
-			try(char, pos, (pos - from).Magnitude)
+		if hum and hum.Health > 0 and char:IsA("Model") and char:IsDescendantOf(workspace) then
+			try(char, measure(char, from))
 		end
 	end
 
 	table.sort(found, function(a, b)
 		return a.dist < b.dist
 	end)
-	local hits = {}
+	local hits: { Hit } = {}
 	for i = 1, math.min(#found, w.targets or 1) do
 		table.insert(hits, { target = found[i].char, head = false, damage = w.damage })
 	end
@@ -138,7 +168,7 @@ function Combat.attack(plr: Player, tool: Tool, from: Vector3?, dir: Vector3?): 
 		return {}
 	end
 	local now = os.clock()
-	if now - (s.equipped[tool] or 0) < (w.draw or 0) then
+	if not Rate.open((s.equipped[tool] or 0) + (w.draw or 0), now) then
 		return {}
 	end
 	local pos = Movement.verify(s, now)
@@ -146,18 +176,17 @@ function Combat.attack(plr: Player, tool: Tool, from: Vector3?, dir: Vector3?): 
 		return {}
 	end
 
-	local st = stateFor(plr, tool.Name, w.ammo)
-	if now < st.reloading or not cooled(plr, st, tool.Name, w.cooldown, now, w.strict) then
+	local st = stateFor(plr, tool.Name)
+	reloaded(st, w, s.equipped[tool] or 0, now)
+	local left = st.ammo or w.ammo or 1
+	if st.reload or left <= 0 or not cooled(plr, st, tool.Name, w.cooldown, now, w.strict) then
 		return {}
 	end
 	if w.ammo then
-		if st.ammo <= 0 then
-			return {}
-		end
-		st.ammo -= 1
+		st.ammo = left - 1
 	end
 
-	local hits = {}
+	local hits: { Hit } = {}
 	if w.kind == "gun" then
 		local shot = if from and dir then Aim.shoot(plr, from, dir, { range = w.range, spread = w.spread }) else nil
 		if shot and shot.target then
@@ -188,34 +217,50 @@ end
 function Combat.reload(plr: Player, tool: Tool): boolean
 	local s = holding(plr, tool)
 	local w = weapons[if s then tool.Name else ""]
-	if not w or not w.ammo then
+	if not s or not w or not w.ammo then
 		return false
 	end
 	local now = os.clock()
-	local st = stateFor(plr, tool.Name, w.ammo)
-	if now < st.reloading or st.ammo >= w.ammo then
+	local st = stateFor(plr, tool.Name)
+	reloaded(st, w, s.equipped[tool] or 0, now)
+	if st.reload or (st.ammo or w.ammo) >= w.ammo then
 		return false
 	end
-	st.reloading = now + (w.reload or 0)
-	st.ammo = w.ammo
+	st.reload = now
 	return true
 end
 
 function Combat.ammo(plr: Player, name: string): number
 	local w = weapons[name]
-	return if w and w.ammo then stateFor(plr, name, w.ammo).ammo else 0
+	if not w or not w.ammo then
+		return 0
+	end
+	local st = stateFor(plr, name)
+	local s = bodies[plr]
+	local tool = s and s.char:FindFirstChild(name)
+	if s and tool then
+		reloaded(st, w, s.equipped[tool] or 0, os.clock())
+	end
+	return st.ammo or w.ammo
+end
+
+function Combat.respawned(plr: Player)
+	for _, st in states[plr] or {} do
+		st.ammo = nil
+		st.reload = nil
+	end
 end
 
 function Combat.canUse(plr: Player, tool: Tool, cooldown: number): boolean
 	if not holding(plr, tool) then
 		return false
 	end
-	return cooled(plr, stateFor(plr, tool.Name), tool.Name, cooldown, os.clock())
+	return cooled(plr, stateFor(plr, tool.Name), tool.Name, cooldown, os.clock(), false)
 end
 
 function Combat.canHit(plr: Player, target: Model, range: number): boolean
 	local s = bodies[plr]
-	if not s or target == s.char or Flags.restricted(plr) then
+	if not s or target == s.char or not target:IsDescendantOf(workspace) or Flags.restricted(plr) then
 		return false
 	end
 	local now = os.clock()
@@ -226,10 +271,11 @@ function Combat.canHit(plr: Player, target: Model, range: number): boolean
 
 	local victim = Players:GetPlayerFromCharacter(target)
 	local v = victim and bodies[victim]
-	local pos = if v then v.last else target:GetPivot().Position
-	local dist = (pos - from).Magnitude
-	if v then
-		dist = Movement.nearest(v, from, now - 0.3 - math.min(plr:GetNetworkPing(), 0.5))
+	local dist, pos = 0, from
+	if not v then
+		dist, pos = measure(target, from)
+	else
+		dist, pos = Movement.nearest(v, from, now - 0.2 - math.min(plr:GetNetworkPing(), 0.4))
 	end
 	if dist > range + 3 then
 		if dist > range * 1.5 + 8 then

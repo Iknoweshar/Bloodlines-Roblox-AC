@@ -1,3 +1,5 @@
+local Players = game:GetService("Players")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(script.Parent.Config)
@@ -5,15 +7,27 @@ local Guard = require(script.Parent.Guard)
 local Movement = require(script.Parent.Movement)
 local Net = require(script.Parent.Net)
 
+local SHOW = 12
+local kinds = { "RemoteEvent", "UnreliableRemoteEvent", "RemoteFunction", "ProximityPrompt", "ClickDetector" }
+
 local Audit = {}
 
+local function skipped(v: Instance): boolean
+	return Guard.covered[v] == true
+		or v:IsDescendantOf(Net.folder)
+		or v:FindFirstAncestor("DefaultChatSystemChatEvents") ~= nil
+end
+
 function Audit.unguarded(): { string }
-	local out = {}
-	for _, root in { ReplicatedStorage, workspace } do
+	local out, seen = {}, {}
+	for _, root in { ReplicatedStorage, ReplicatedFirst, workspace, Players } do
 		for _, v in root:GetDescendants() do
-			local remote = v:IsA("RemoteEvent") or v:IsA("RemoteFunction") or v:IsA("UnreliableRemoteEvent")
-			if remote and not Guard.covered[v] and not v:IsDescendantOf(Net.folder) then
-				table.insert(out, v:GetFullName())
+			if table.find(kinds, v.ClassName) and not skipped(v) then
+				local name = v:GetFullName()
+				if not seen[name] then
+					seen[name] = true
+					table.insert(out, name)
+				end
 			end
 		end
 	end
@@ -29,7 +43,8 @@ function Audit.run()
 	end
 	local open = Audit.unguarded()
 	if #open > 0 then
-		warn("[AC] remotes without a guard: " .. table.concat(open, ", "))
+		local more = if #open > SHOW then string.format(" and %d more", #open - SHOW) else ""
+		warn("[AC] nothing guards these: " .. table.concat(open, ", ", 1, math.min(#open, SHOW)) .. more)
 	end
 end
 

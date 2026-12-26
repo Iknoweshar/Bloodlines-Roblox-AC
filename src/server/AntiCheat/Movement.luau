@@ -1,59 +1,133 @@
 local Config = require(script.Parent.Config)
+local Crowd = require(script.Parent.Crowd)
+local Forces = require(script.Parent.Forces)
+local Loose = require(script.Parent.Loose)
+local Ride = require(script.Parent.Ride)
 local Surroundings = require(script.Parent.Surroundings)
+local Trail = require(script.Parent.Trail)
 local Types = require(script.Parent.Types)
 
 type Body = Types.Body
+type Under = { part: BasePart?, y: number, riding: boolean }
 
-local TRAIL = 20
+local FALL = 100
+local SETTLE = 0.4
 
 local known, authority = pcall(function()
 	return (workspace :: any).AuthorityMode == (Enum :: any).AuthorityMode.Server
 end)
 
-local Movement = { engine = known and authority }
+local Movement = {
+	engine = known and authority,
+	at = Trail.at,
+	nearest = Trail.nearest,
+}
 
-local function top(s: Body, now: number): number
-	return s.speed * Config.speedMult + Config.speedPad + (if now < s.boostUntil then s.boostSpeed else 0)
+local heard = { moves = 0, signals = 0, deaf = false }
+
+local function flat(v: Vector3): Vector3
+	return Vector3.new(v.X, 0, v.Z)
 end
 
 local function finite(v: Vector3): boolean
-	return v == v and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
+	return v == v and v.Magnitude < 1e6
 end
 
-local function gravity(): number
-	return math.max(workspace.Gravity, 1)
+local function sound(cf: CFrame): boolean
+	return finite(cf.Position) and finite(cf.RightVector) and finite(cf.UpVector) and finite(cf.LookVector)
+end
+
+local function gravity(s: Body): number
+	return math.max(workspace.Gravity - s.float, 5)
 end
 
 local function jumpHeight(hum: Humanoid): number
-	if hum.UseJumpPower then
-		return hum.JumpPower ^ 2 / (2 * gravity())
+	return if hum.UseJumpPower then hum.JumpPower ^ 2 / (2 * math.max(workspace.Gravity, 1)) else hum.JumpHeight
+end
+
+local function delay(ping: number): number
+	return SETTLE + math.min(ping, 1)
+end
+
+local function refresh(s: Body, now: number, keep: number)
+	local speed, jump = s.hum.WalkSpeed, jumpHeight(s.hum)
+	if speed > 0 then
+		speed = math.max(speed, Config.clientSpeed)
 	end
-	return hum.JumpHeight
+	if speed >= s.speed or now - s.speedAt > keep then
+		s.speed = speed
+		s.speedAt = now
+	end
+	if jump >= s.jump or now - s.jumpAt > keep then
+		s.jump = jump
+		s.jumpAt = now
+	end
+	local group = s.root.CollisionGroup
+	if group ~= s.ray.CollisionGroup then
+		s.ray.CollisionGroup = group
+		s.overlap.CollisionGroup = group
+	end
 end
 
-local function land(s: Body)
-	s.air = 0
-	s.wall = 0
-	s.fell = false
-	s.jumps = 0
+local function pace(s: Body, now: number): number
+	return s.speed * Config.speedMult
+		+ Config.speedPad
+		+ Ride.speed(s, now)
+		+ (if now < s.boostUntil then s.boostSpeed else 0)
+		+ (if now < s.pushUntil then s.pushSpeed else 0)
 end
 
-local function newWindow(s: Body)
-	s.time = 0
-	s.path = 0
-	s.room = 0
+local function fill(s: Body, max: number, dt: number)
+	local room = max * (Config.burst + math.min(s.stall, Config.stallCredit)) + s.extra
+	s.budget = math.min(s.budget + max * dt, room)
 end
 
-function Movement.reset(s: Body)
-	local cf = s.root.CFrame
+local function stand(s: Body, y: number, at: number, lift: number, on: Body?)
+	local g = gravity(s)
+	s.footY = y
+	s.footAt = at
+	s.on = on
+	s.footUp = s.jump * math.max(workspace.Gravity, 1) / g
+		+ math.max(lift, 0) ^ 2 / (2 * g)
+		+ (if at < s.boostUntil then s.boostUp else 0)
+end
+
+local function ceiling(s: Body, t: number): number
+	local g = gravity(s)
+	local free = math.max(0, t - s.footAt - math.sqrt(2 * s.footUp / g) - Config.airSlack)
+	local full = FALL / g
+	local fallen = if free < full then g * free * free / 2 else FALL * (free - full / 2)
+	return s.footY + s.footUp * 1.15 + 3 - fallen
+end
+
+local function rebase(s: Body, cf: CFrame, at: number)
 	s.last = cf.Position
+	s.clear = s.last
+	s.clearAt = at
 	s.safe = cf
-	s.floor = cf.Position.Y
-	s.stale = 0
-	s.drop = 0
-	land(s)
-	newWindow(s)
-	s.budget = (s.speed * Config.speedMult + Config.speedPad) * Config.burst
+	s.safeOn = nil
+	s.hops = 0
+	s.stuckY = nil
+	s.doubt = nil
+	stand(s, s.last.Y, at, 0)
+end
+
+local function landed(s: Body, cf: CFrame, part: BasePart?)
+	s.hops = 0
+	s.falls = 0
+	s.stuckY = nil
+	if part and Loose.mover(part) then
+		s.safeOn = part
+		s.safeAt = part.CFrame:ToObjectSpace(cf)
+	else
+		s.safeOn = nil
+		s.safe = cf
+	end
+end
+
+local function owned(s: Body): boolean
+	local ok, owner = pcall(s.root.GetNetworkOwner, s.root)
+	return ok and owner == s.plr
 end
 
 function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, now: number): Body
@@ -69,9 +143,10 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 	overlap.FilterDescendantsInstances = { char }
 	overlap.RespectCanCollide = true
 	overlap.CollisionGroup = root.CollisionGroup
-	overlap.MaxParts = 32
 
-	local s = {
+	local leg = char:FindFirstChild("Left Leg")
+	local cf = root.CFrame
+	local s: Body = {
 		plr = plr,
 		char = char,
 		root = root,
@@ -79,33 +154,103 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 		ray = ray,
 		overlap = overlap,
 		conns = {},
-		equipped = setmetatable({}, { __mode = "k" }),
-		marks = {},
-		frozen = 0,
+		legs = if hum.RigType == Enum.HumanoidRigType.R6 and leg and leg:IsA("BasePart") then leg.Size.Y else 0,
 		born = now,
 		moved = 0,
+		mutedAt = now,
+
+		speed = hum.WalkSpeed,
+		speedAt = now,
+		jump = jumpHeight(hum),
+		jumpAt = now,
 		boostSpeed = 0,
 		boostUp = 0,
 		boostUntil = 0,
 		extra = 0,
+		movers = {},
+		pushSpeed = 0,
+		pushUntil = 0,
+		float = 0,
+		floatAt = 0,
+
 		trail = {},
 		trailAt = 0,
+		movedAt = now,
+		signalAt = 0,
+		stall = 0,
+		stallAt = 0,
+
 		t = now,
-		speed = hum.WalkSpeed,
-		exempt = now + Config.spawnGrace,
-		hold = 0,
-		spin = 0,
-		fling = 0,
+		ping = 0,
+		exempt = 0,
+		hold = now + SETTLE,
+		trustAt = now,
+		goal = nil,
+		tries = 0,
+		frozen = 0,
+		marks = {},
+		flagged = -math.huge,
+
+		last = cf.Position,
+		passedAt = now,
+		budget = 0,
+		clear = cf.Position,
+		clearAt = now,
+		safe = cf,
+		safeOn = nil,
+		safeAt = cf,
+		footY = cf.Position.Y,
+		footAt = now,
+		footUp = 0,
+		on = nil,
+		hops = 0,
+		falls = 0,
+		paused = 0,
+		stuck = 0,
+		stuckY = nil,
+
+		seat = nil,
+		ride = nil,
+		carry = 0,
+		carryAt = 0,
+		nearby = {},
+		surveyAt = now,
+		moving = setmetatable({}, { __mode = "k" }) :: any,
+		doubt = nil,
+
+		spins = 0,
+		flings = 0,
 		wild = -math.huge,
+		wildSince = -math.huge,
 		bumped = -math.huge,
+
+		equipped = {},
 		tools = 0,
 		stacked = 0,
 		equips = 0,
 		equipAt = 0,
-		odd = 0,
-	} :: any
-	Movement.reset(s)
+		gone = nil,
+	}
+	s.budget = pace(s, now) * Config.burst
+	rebase(s, cf, now)
 	return s
+end
+
+function Movement.watch(s: Body)
+	for _, name in { "WalkSpeed", "JumpPower", "JumpHeight" } do
+		table.insert(s.conns, s.hum:GetPropertyChangedSignal(name):Connect(function()
+			refresh(s, os.clock(), 0.5 + math.min(s.plr:GetNetworkPing(), 1))
+		end))
+	end
+	if not Config.serverMoves then
+		return
+	end
+	table.insert(s.conns, s.root:GetPropertyChangedSignal("CFrame"):Connect(function()
+		Movement.moved(s, os.clock(), s.plr:GetNetworkPing())
+	end))
+	table.insert(s.conns, s.root:GetPropertyChangedSignal("AssemblyLinearVelocity"):Connect(function()
+		Movement.launched(s, os.clock())
+	end))
 end
 
 function Movement.allow(s: Body, now: number, seconds: number)
@@ -113,39 +258,80 @@ function Movement.allow(s: Body, now: number, seconds: number)
 end
 
 function Movement.boost(s: Body, now: number, opts: { speed: number?, studs: number?, up: number?, seconds: number? })
-	local seconds = opts.seconds or 0.5
 	s.boostSpeed = opts.speed or 0
 	s.boostUp = opts.up or 0
-	s.boostUntil = now + seconds + 0.5
+	s.boostUntil = now + (opts.seconds or 0.5) + 0.5
 	s.extra = opts.studs or 0
 	s.budget += s.extra
-	s.room += s.extra + s.boostSpeed * (seconds + 0.5)
+	if s.boostUp > 0 then
+		stand(s, math.min(s.last.Y, ceiling(s, now)), now, 0)
+	end
 end
 
-local function settle(s: Body, now: number, seconds: number)
+local function settle(s: Body, cf: CFrame, now: number, ping: number)
+	s.goal = cf
+	s.hold = now + delay(ping)
+	s.spins = 0
+	s.flings = 0
+	rebase(s, cf, s.hold)
+end
+
+local function put(s: Body, cf: CFrame, now: number, ping: number)
+	s.root.CFrame = cf
 	s.root.AssemblyLinearVelocity = Vector3.zero
 	s.root.AssemblyAngularVelocity = Vector3.zero
-	s.last = s.safe.Position
-	s.floor = s.last.Y
-	s.stale = 0
-	s.drop = 0
-	land(s)
-	newWindow(s)
-	s.hold = now + seconds
+	settle(s, cf, now, ping)
 end
 
-local function setback(s: Body, now: number, ping: number)
-	if s.hum.SeatPart then
-		s.hum.Sit = false
+local function home(s: Body): CFrame
+	local on = s.safeOn
+	if on and on:IsDescendantOf(workspace) and Loose.solid(on) then
+		return on.CFrame * s.safeAt
 	end
-	s.root.CFrame = s.safe
-	settle(s, now, Config.setbackHold + math.min(ping, 0.5))
+	if s.safe.Position.Y - s.last.Y > 20 and s.falls == 0 then
+		return s.safe.Rotation + s.last
+	end
+	return s.safe
+end
+
+local function putBack(s: Body, now: number, ping: number)
+	local safe, falls = s.safe, s.falls
+	s.tries = 0
+	put(s, home(s), now, ping)
+	if falls == 0 and s.safe ~= safe then
+		s.safe = safe
+		s.falls = 1
+	end
 end
 
 function Movement.teleport(s: Body, cf: CFrame, now: number, ping: number)
 	s.char:PivotTo(cf)
-	s.safe = s.root.CFrame
-	settle(s, now, Config.teleportHold + math.min(ping, 0.5))
+	s.root.AssemblyLinearVelocity = Vector3.zero
+	s.root.AssemblyAngularVelocity = Vector3.zero
+	s.tries = 0
+	settle(s, s.root.CFrame, now, ping)
+end
+
+function Movement.moved(s: Body, now: number, ping: number)
+	local cf = s.root.CFrame
+	local pos = cf.Position
+	if heard.deaf or not sound(cf) or (s.goal and (s.goal.Position - pos).Magnitude < 0.5) then
+		return
+	end
+	s.signalAt = now
+	if flat(pos - s.last).Magnitude <= s.budget and pos.Y <= ceiling(s, now) and not Surroundings.crossed(s, pos) then
+		return
+	end
+	s.tries = 0
+	settle(s, cf, now, ping)
+end
+
+function Movement.launched(s: Body, now: number)
+	local speed = s.root.AssemblyLinearVelocity.Magnitude
+	if not heard.deaf and speed > 5 and speed < 1e4 then
+		s.signalAt = now
+		Forces.push(s, now, speed * 1.2 + 10, 1.5)
+	end
 end
 
 function Movement.offence(s: Body, now: number)
@@ -155,330 +341,492 @@ function Movement.offence(s: Body, now: number)
 	end
 	if #s.marks >= Config.freezeCount and not s.root.Anchored then
 		table.clear(s.marks)
-		s.root.CFrame = s.safe
+		s.root.CFrame = home(s)
 		s.root.Anchored = true
 		s.frozen = now + Config.freezeTime
 	end
 end
 
-local function physics(s: Body, move: Vector3, dt: number): string?
-	s.spin = if s.root.AssemblyAngularVelocity.Magnitude > Config.spin then s.spin + 1 else 0
-	if s.spin >= 3 then
-		s.spin = 0
-		return "spin"
-	end
-
-	local fast = s.root.AssemblyLinearVelocity.Magnitude > Config.fling
-	s.fling = if fast and move.Magnitude / dt < Config.fling / 4 then s.fling + 1 else 0
-	if s.fling >= 2 then
-		s.fling = 0
-		return "fling"
-	end
-	return nil
+local function thaw(s: Body, now: number, ping: number)
+	s.frozen = 0
+	s.root.Anchored = false
+	pcall(s.root.SetNetworkOwner, s.root, s.plr)
+	putBack(s, now, ping)
 end
 
-local function average(s: Body, dist: number, dt: number): string?
-	s.time += dt
-	s.path += dist
-	s.room += s.speed * dt
-	if s.time < Config.window then
+local function listen(s: Body, now: number, before: number)
+	heard.moves += 1
+	if s.signalAt > before then
+		heard.signals += 1
+	end
+	if heard.moves < 400 then
+		return
+	end
+	if heard.signals > heard.moves / 5 then
+		heard.deaf = true
+		warn("[AC] can't tell server teleports apart here, use AntiCheat.teleport for them")
+	end
+	heard.moves = 0
+	heard.signals = 0
+end
+
+local function shaking(s: Body, now: number, pos: Vector3, quiet: number)
+	local v, turn = s.root.AssemblyLinearVelocity, s.root.AssemblyAngularVelocity
+	local limit = math.max(Config.fling, s.speed * 3)
+	local flung = not (Vector3.new(v.X, math.max(v.Y, 0), v.Z).Magnitude <= limit and v.Y > -limit * 3)
+	local spun = not (turn.Magnitude <= Config.spin)
+	if flung or spun then
+		if now - s.wild > Config.disturbTime then
+			s.wildSince = now
+		end
+		s.wild = now
+	end
+	if quiet > 0.5 then
+		return
+	end
+	local before = Trail.at(s, now - 0.3)
+	local real = if before then (pos - before).Magnitude / 0.3 else math.huge
+	s.spins = if spun then s.spins + 1 else math.max(0, s.spins - 0.2)
+	s.flings = if flung and not (real > limit / 4) then s.flings + 1 else math.max(0, s.flings - 0.1)
+end
+
+function Movement.sample(s: Body, now: number, seen: number)
+	local pos = s.root.Position
+	if not finite(pos) then
+		return
+	end
+	local before = Trail.newest(s)
+	local gap = if before then now - before.t else 0
+	if not before or pos ~= before.pos then
+		s.movedAt = now
+		if before and not Movement.engine then
+			listen(s, now, before.t)
+		end
+	end
+	Trail.add(s, now, pos)
+
+	seen = math.max(seen, s.born)
+	local quiet = math.max(now - math.max(s.movedAt, seen), gap)
+	local paused = s.plr.GameplayPaused and now - s.movedAt > 0.2 and s.paused < 15
+	s.paused = if paused then s.paused + gap else math.max(0, s.paused - gap / 10)
+	if paused or (quiet > 0.15 and now - seen < 10) then
+		s.footAt += gap
+	end
+	if quiet > 0.5 and now - seen < 10 then
+		s.stall = quiet
+		s.stallAt = now
+	elseif now - s.stallAt > 1 then
+		s.stall = 0
+	end
+	shaking(s, now, pos, quiet)
+end
+
+local function carried(s: Body, now: number)
+	for _, p in Trail.since(s, now - 1.5) do
+		local other = Crowd.below(s, p)
+		if other then
+			Ride.carry(s, other.speed, now)
+			s.budget += other.speed * math.min(now - p.t, 1)
+			return
+		end
+	end
+end
+
+local function rising(a: Types.Sample, b: Types.Sample): number
+	return (b.pos.Y - a.pos.Y) / (b.t - a.t)
+end
+
+local function brushed(s: Body, from: Vector3, to: Vector3): boolean
+	for part = 0, 1, 0.5 do
+		if Surroundings.ledge(s, from + flat(to - from) * part) then
+			return true
+		end
+	end
+	return false
+end
+
+local function kick(s: Body, samples: { Types.Sample }, i: number): Types.Spot?
+	if i == 1 or i == #samples then
 		return nil
 	end
-	local path, room, time = s.path, s.room * Config.windowMult + 8, s.time
-	newWindow(s)
-	return if path > room then string.format("avg %.1f", path / time) else nil
+	local a, b, c = samples[math.max(i - 3, 1)], samples[i], samples[math.min(i + 2, #samples)]
+	local before = math.min(rising(a, b), rising(samples[i - 1], b))
+	local after = rising(b, c)
+	if before > 15 or after < before + 10 then
+		return nil
+	end
+	local jumped = after > 0.6 * math.sqrt(2 * gravity(s) * s.jump)
+	if jumped and brushed(s, b.pos, c.pos) then
+		return { y = b.pos.Y, lift = 0 }
+	end
+	local floor = Surroundings.floor(s, b.pos, math.max(math.min(s.jump, 8), math.max(-before, after) * 0.06))
+	if floor or not jumped then
+		return floor
+	end
+	s.hops += 1
+	return if s.hops <= Config.airJumps then { y = b.pos.Y, lift = 0 } else nil
 end
 
-local function seated(s: Body, pos: Vector3, seat: Instance): (string?, string?)
-	local dist = (pos - s.last).Magnitude
-	if dist > 0.5 and s.seat == seat then
-		local wall = Surroundings.blocked(s, s.last, pos)
-		if wall then
-			return "noclip", wall
+local function holding(s: Body, samples: { Types.Sample }, first: number, last: number): (number?, Types.Spot?)
+	for i = last, first, -1 do
+		local pos = samples[i].pos
+		local spot = Surroundings.support(s, pos)
+		if spot then
+			if not spot.on then
+				landed(s, s.root.CFrame.Rotation + pos, spot.part)
+			end
+			return i, spot
+		end
+		if s.ride and Ride.near(s, samples[i]) then
+			return i, { y = pos.Y, lift = s.ride.v.Y }
 		end
 	end
-	if s.seat ~= seat then
-		s.seat = seat
-		if dist > Config.seatReach + s.budget then
-			return "seat", string.format("sat from %.0f studs", dist)
-		end
-	else
-		local top = tonumber(seat:GetAttribute("maxSpeed")) or Config.seatSpeed
-		if dist > top * math.min(s.stale, 1.5) + Config.teleport then
-			return "seat", string.format("%.0f studs", dist)
+	for i = last, first, -1 do
+		local other = Crowd.below(s, samples[i])
+		if other then
+			return i, { y = samples[i].pos.Y, lift = 0, on = other }
 		end
 	end
-	local stale = if dist > 0.01 then 0 else s.stale
-	Movement.reset(s)
-	s.stale = stale
-	return nil
+	for i = last, first, -1 do
+		local spot = kick(s, samples, i)
+		if spot then
+			return i, spot
+		end
+	end
+	return nil, nil
 end
 
-local function dropped(s: Body, down: number): boolean
-	local t = math.min(s.stale, 1)
-	return down > (s.drop * t + gravity() * t * t / 2) * 1.3 + 15
+local function climbed(s: Body, from: Vector3, to: Vector3): number?
+	if s.stall == 0 then
+		return nil
+	end
+	local rise, dist = to.Y - from.Y, flat(to - from).Magnitude
+	local reach = s.jump * 1.15 + 3
+	for part = 1, 0, -0.1 do
+		local floor = Surroundings.floor(s, to - flat(to - from) * (1 - part), math.max(rise, 0))
+		if floor and floor.y - from.Y < reach and to.Y - floor.y < reach then
+			return floor.y
+		end
+	end
+	if rise > math.min(s.stall, Config.stallCredit) * s.speed then
+		return nil
+	end
+	return if Surroundings.ladder(s, to) or (rise < dist * 1.5 and Surroundings.slope(s, from, to)) then to.Y else nil
 end
 
-local function airborne(s: Body, pos: Vector3, move: Vector3, dt: number): (string?, string?)
-	local height = jumpHeight(s.hum)
-	local lifted = s.t < s.boostUntil + 2 * math.sqrt(2 * s.boostUp / gravity())
-	if lifted then
-		height += s.boostUp
+local function hanging(s: Body, pos: Vector3, now: number): (boolean, string?)
+	local top = s.stuckY or (s.footY + s.footUp * 1.15 + 3)
+	if pos.Y > top + 0.1 or not Surroundings.touching(s, pos) then
+		return false, nil
 	end
-	if pos.Y - s.floor > height * 1.5 + 6 then
-		return "fly", string.format("%.0f up", pos.Y - s.floor)
-	end
+	s.stuck += math.max(0, now - s.footAt)
+	s.stuckY = pos.Y
+	stand(s, pos.Y, now, 0)
+	s.footUp = 0
+	return true, if s.stuck > Config.wallTime then "wallhang" else nil
+end
 
-	local rise = move.Y / dt
-	if rise < -10 then
-		s.fell = true
-	elseif rise > 10 and s.fell then
-		s.fell = false
-		if not (lifted and s.boostUp > 0) and not Surroundings.ground(s, pos, 13) then
-			s.jumps += 1
-			if s.jumps > Config.airJumps then
-				return "airjump"
+local function airborne(s: Body, pos: Vector3, now: number): (string?, string?)
+	local samples = Trail.since(s, s.footAt)
+	table.insert(samples, { t = now, pos = pos })
+	local first = 1
+	while true do
+		local over = nil
+		for i = first, #samples do
+			if samples[i].t > s.passedAt and samples[i].pos.Y > ceiling(s, samples[i].t) then
+				over = i
+				break
+			end
+		end
+		if not over then
+			return nil, nil
+		end
+
+		local at, spot = holding(s, samples, first, over - 1)
+		if at and spot then
+			stand(s, spot.y, samples[at].t, spot.lift, spot.on)
+			first = at + 1
+		else
+			local high = samples[over]
+			local from = if over > first then samples[over - 1].pos else s.last
+			local up = climbed(s, from, high.pos)
+			if up then
+				stand(s, up, high.t, 0)
+				first = over + 1
+			else
+				local stuck, why = hanging(s, pos, now)
+				if stuck then
+					return why, nil
+				end
+				return "fly", string.format("%.0f studs too high", high.pos.Y - ceiling(s, high.t))
 			end
 		end
 	end
+end
 
-	if lifted then
-		s.air = 0
-	elseif rise > -Config.fallSpeed then
-		s.air += if move.Magnitude < 0.01 then dt / 3 else dt
-	else
-		s.air = 0
+local function strayed(s: Body, pos: Vector3, since: number): number
+	local far = flat(pos - s.last).Magnitude
+	for _, p in Trail.since(s, math.max(since, s.clearAt)) do
+		far = math.max(far, flat(p.pos - s.last).Magnitude)
 	end
-	if s.air > 1 + 2 * math.sqrt(2 * height / gravity()) then
-		return "fly", string.format("%.1fs", s.air)
+	return far
+end
+
+local function walk(s: Body, pos: Vector3, now: number, dt: number, under: Under): (string?, string?)
+	local dist = strayed(s, pos, now - dt)
+	if dist > s.budget then
+		return if dist > Config.teleport then "teleport" else "speed", string.format("%.0f studs, %.0f allowed", dist, s.budget)
+	end
+	local wall = Surroundings.crossed(s, pos)
+	if wall then
+		return "noclip", wall.Name
+	end
+
+	if under.riding then
+		local ride = s.ride :: Types.Ride
+		stand(s, pos.Y, now, ride.v.Y)
+		s.safeOn = ride.part
+		s.safeAt = ride.part.CFrame:ToObjectSpace(s.root.CFrame)
+	elseif now < s.pushUntil then
+		stand(s, pos.Y, now, 0)
+	elseif pos.Y > ceiling(s, now) then
+		return airborne(s, pos, now)
+	elseif under.part then
+		local on = Crowd.of(under.part)
+		stand(s, under.y, now, if s.ride then s.ride.v.Y else 0, on)
+		if not on then
+			landed(s, s.root.CFrame, under.part)
+			s.stuck = math.max(0, s.stuck - 0.4)
+		end
+	end
+	return nil, nil
+end
+
+local function drive(s: Body, pos: Vector3, now: number, dt: number): (string?, string?)
+	local move = pos - s.last
+	if move.Magnitude > s.budget then
+		return "vehicle", string.format("%.0f studs, %.0f allowed", move.Magnitude, s.budget)
+	end
+	local wall = Surroundings.crossed(s, pos)
+	if wall then
+		return "noclip", wall.Name
+	end
+	Ride.carry(s, flat(move).Magnitude / dt, now)
+	stand(s, pos.Y, now, move.Y / dt)
+	s.safe = s.root.CFrame
+	s.safeOn = nil
+	return nil, nil
+end
+
+local function sit(s: Body, pos: Vector3, seat: Instance?, now: number): string?
+	if seat == s.seat then
+		return nil
+	end
+	local reach = Config.seatReach + s.budget
+	if seat and now >= s.exempt and (pos - s.last).Magnitude > reach and s.stall == 0 then
+		local weld = seat:FindFirstChild("SeatWeld")
+		if weld then
+			weld:Destroy()
+		end
+		s.hum.Sit = false
+		return string.format("sat from %.0f studs", (pos - s.last).Magnitude)
+	end
+	s.seat = seat
+	if seat then
+		rebase(s, s.root.CFrame, now)
 	end
 	return nil
 end
 
-local function check(s: Body, pos: Vector3, dt: number): (string?, string?)
-	local move = pos - s.last
-	local dist = Vector3.new(move.X, 0, move.Z).Magnitude
-
-	local far = Config.teleport + s.extra
-	if dist > far or move.Y > far + s.boostUp or dropped(s, -move.Y) then
-		return "teleport", string.format("%.0f studs", move.Magnitude)
+local function arrived(s: Body, pos: Vector3, now: number, ping: number): boolean
+	local goal = s.goal
+	if not goal then
+		return true
 	end
-	if dist > s.budget then
-		return "speed", string.format("%.1f/%.1f", dist, s.budget)
+	if flat(pos - goal.Position).Magnitude <= s.budget + 4 then
+		s.goal = nil
+		s.tries = 0
+		return true
 	end
-	s.budget -= dist
-	s.moved += dist
-
-	local avg = average(s, dist, dt)
-	if avg then
-		return "speed", avg
+	if s.stall > 0 then
+		s.hold = now + 0.3
+		return false
 	end
-	local shaken = physics(s, move, dt)
-	if shaken then
-		return shaken
+	s.tries += 1
+	if s.tries > 2 then
+		return true
 	end
-
-	if move.Magnitude > 0.5 then
-		local wall = Surroundings.blocked(s, s.last, pos)
-		if wall then
-			return "noclip", wall
-		end
-	end
-
-	if move.Magnitude > 0.01 then
-		s.drop = math.max(0, -move.Y / math.max(s.stale, dt))
-		s.stale = 0
-	end
-
-	if Surroundings.ground(s, pos, 3) then
-		s.floor = pos.Y
-		s.safe = s.root.CFrame
-		land(s)
-		return nil
-	end
-
-	local near, truss = Surroundings.wall(s, pos)
-	if near then
-		local held = s.wall
-		s.floor = pos.Y
-		land(s)
-		if truss then
-			return nil
-		end
-		local climbing = s.hum:GetState() == Enum.HumanoidStateType.Climbing
-		s.wall = held + (if climbing then dt / 3 else dt)
-		if s.wall > Config.wallTime then
-			s.wall = 0
-			return "wallhang"
-		end
-		return nil
-	end
-
-	local reason, info = airborne(s, pos, move, dt)
-	if reason and Surroundings.water(pos) then
-		s.floor = pos.Y
-		land(s)
-		return nil
-	end
-	return reason, info
+	put(s, goal, now, ping)
+	return false
 end
 
-local function record(s: Body, now: number, pos: Vector3)
-	s.trailAt = s.trailAt % TRAIL + 1
-	local sample = s.trail[s.trailAt]
-	if sample then
-		sample.t = now
-		sample.pos = pos
-	else
-		s.trail[s.trailAt] = { t = now, pos = pos }
+local function scale(s: Body, now: number, ping: number): number
+	local first = now - s.flagged > Config.firstWindow
+	s.flagged = now
+	if first or s.stall > 0 or now - s.born < Config.spawnGrace then
+		return Config.firstScale
 	end
+	return if ping > Config.highPing then Config.highPingScale else 1
 end
 
-function Movement.verify(s: Body, now: number): Vector3?
-	local pos = s.root.Position
-	if not finite(pos) or s.hum.Health <= 0 or now < s.hold or s.frozen > 0 or now < s.born + Config.spawnGrace then
-		return nil
-	end
-	if Movement.engine or now < s.exempt or s.root.Anchored then
-		return pos
-	end
-
-	local move = pos - s.last
-	local max = top(s, now)
-	local room = math.min(s.budget + max * (now - s.t), max * Config.burst + s.extra)
-	if s.hum.SeatPart then
-		room = Config.teleport
-	end
-	if Vector3.new(move.X, 0, move.Z).Magnitude > room or math.abs(move.Y) > Config.teleport + s.boostUp then
-		return nil
-	end
-	if move.Magnitude > 0.5 and Surroundings.blocked(s, s.last, pos) then
-		return nil
-	end
-	return pos
-end
-
-function Movement.step(s: Body, now: number, ping: number): (string?, string?)
+function Movement.step(s: Body, now: number, ping: number): (string?, string?, number?)
 	local dt = now - s.t
 	if dt <= 0 then
-		return nil
+		return nil, nil, nil
 	end
 	s.t = now
-	s.stale += dt
+	s.ping = ping
+	refresh(s, now, 0.5 + math.min(ping, 1))
+	Forces.step(s, now)
 
-	local hum = s.hum
-	s.speed = math.max(hum.WalkSpeed, s.speed - 40 * dt)
-
-	local pos = s.root.Position
-	if not finite(pos) then
-		setback(s, now, ping)
-		return "badpos"
+	local cf = s.root.CFrame
+	if not sound(cf) then
+		putBack(s, now, ping)
+		return "badpos", nil, 1
 	end
+	local pos = cf.Position
 	if Movement.engine then
 		s.moved += (pos - s.last).Magnitude
 		s.last = pos
-		record(s, now, pos)
-		return nil
+		return nil, nil, nil
 	end
 	if s.frozen > 0 then
 		if now >= s.frozen then
-			s.frozen = 0
-			s.root.Anchored = false
-			setback(s, now, ping)
+			thaw(s, now, ping)
 		end
-		return nil
-	end
-	if now < s.exempt or hum.Health <= 0 or s.root.Anchored then
-		s.seat = hum.SeatPart
-		Movement.reset(s)
-		return nil
+		return nil, nil, nil
 	end
 
-	if
-		s.root.AssemblyAngularVelocity.Magnitude > Config.spin
-		or s.root.AssemblyLinearVelocity.Magnitude > Config.fling
-	then
-		s.wild = now
+	local seat = s.hum.SeatPart
+	if s.hum.Health <= 0 then
+		rebase(s, cf, now)
+		return nil, nil, nil
+	end
+	if now >= s.hold then
+		local far = sit(s, pos, seat, now)
+		if far then
+			putBack(s, now, ping)
+			return "seat", far, scale(s, now, ping)
+		end
+	end
+	if now < s.exempt or s.root.Anchored or not owned(s) then
+		s.goal = nil
+		rebase(s, cf, now)
+		return nil, nil, nil
 	end
 
 	if now >= s.boostUntil then
 		s.extra = 0
 	end
-	local max = top(s, now)
-	s.budget = math.min(s.budget + max * dt, max * Config.burst + s.extra)
-	if now < s.hold then
-		return nil
+	local top = seat and (tonumber(seat:GetAttribute("maxSpeed")) or Config.seatSpeed)
+	if s.doubt and now >= s.hold then
+		if now - s.born < Config.spawnGrace and Surroundings.spawn(s, pos) then
+			rebase(s, cf, now)
+			return nil, nil, nil
+		end
+		if Ride.find(s, pos, now) then
+			s.budget += Ride.speed(s, now) * 0.6
+		elseif s.doubt == "speed" then
+			carried(s, now)
+		end
+	end
+
+	local under: Under = { part = nil, y = pos.Y, riding = false }
+	if not seat then
+		under.part, under.y = Surroundings.under(s, pos)
+		under.riding = Ride.step(s, under.part, pos, now)
+	end
+	fill(s, top or pace(s, now), dt)
+	if now < s.hold or not arrived(s, pos, now, ping) then
+		return nil, nil, nil
 	end
 
 	local reason, info
-	local seat = hum.SeatPart
-	if seat then
-		reason, info = seated(s, pos, seat)
+	if s.doubt == "teleport" then
+		reason, info = "teleport", string.format("%.0f studs", (pos - s.last).Magnitude)
+	elseif s.goal then
+		reason, info = "teleport", "ignores being put back"
+	elseif s.spins >= 12 then
+		reason = "spin"
+	elseif s.flings >= 6 then
+		reason = "fling"
+	elseif seat then
+		reason, info = drive(s, pos, now, dt)
 	else
-		s.seat = nil
-		reason, info = check(s, pos, dt)
+		reason, info = walk(s, pos, now, dt, under)
 	end
-	if reason and reason ~= "wallhang" then
-		setback(s, now, ping)
-		return reason, info
-	end
-	s.last = pos
 
-	record(s, now, pos)
-	return reason, info
+	if not reason then
+		local dist = flat(pos - s.last).Magnitude
+		s.budget -= dist
+		s.moved += dist
+		s.last = pos
+		s.passedAt = now
+		s.doubt = nil
+		if (pos - s.clear).Magnitude > 0.5 then
+			s.clear = pos
+			s.clearAt = now
+		end
+		return nil, nil, nil
+	end
+	s.trustAt = now
+	if not s.doubt and not s.goal and (reason == "speed" or reason == "fly" or reason == "noclip" or reason == "teleport") then
+		s.doubt = reason
+		Surroundings.survey(s, pos, now)
+		return nil, nil, nil
+	end
+
+	if Config.pullBack and Config.mode ~= "log" then
+		putBack(s, now, ping)
+	else
+		s.goal = nil
+		s.spins = 0
+		s.flings = 0
+		rebase(s, cf, now)
+	end
+	return reason, info, scale(s, now, ping)
 end
 
-function Movement.disturbed(s: Body, bodies: { [Player]: Body }, now: number): boolean
+function Movement.verify(s: Body, now: number): Vector3?
+	local pos = s.root.Position
+	if not finite(pos) or s.hum.Health <= 0 or s.frozen > 0 or s.doubt then
+		return nil
+	end
+	if Movement.engine or now < s.exempt or s.root.Anchored then
+		return pos
+	end
+	if now < s.hold or s.goal or s.stall > 0 then
+		return nil
+	end
+
+	local move = pos - s.last
+	local dt = now - s.t
+	local room = s.budget + pace(s, now) * dt
+	if s.hum.SeatPart then
+		room += Config.seatReach
+	else
+		room = math.min(room, pace(s, now) * (dt + 0.25) + s.extra)
+	end
+	if flat(move).Magnitude > room or pos.Y > ceiling(s, now) + 3 then
+		return nil
+	end
+	return if Surroundings.crossed(s, pos) then nil else pos
+end
+
+function Movement.near(s: Body, from: Vector3, now: number, ping: number): number
+	local dist = Trail.nearest(s, from, math.max(now - 0.3 - ping, s.trustAt), s.t)
+	return dist
+end
+
+function Movement.disturbed(s: Body, now: number): boolean
 	if now - s.bumped < Config.disturbTime then
 		return true
 	end
-	local pos = s.last
-	for _, other in bodies do
-		if
-			other ~= s
-			and now - other.wild < Config.disturbTime
-			and (other.last - pos).Magnitude < Config.disturbRadius
-		then
-			s.bumped = now
-			return true
-		end
-	end
-	if Surroundings.fastPart(s, pos, Config.disturbRadius, 100) then
+	if Crowd.shaken(s, now) or Surroundings.fastest(s, s.last, Config.disturbRadius) > 100 then
 		s.bumped = now
 		return true
 	end
 	return false
-end
-
-function Movement.at(s: Body, t: number): Vector3?
-	local later = nil
-	for i = 0, TRAIL - 1 do
-		local p = s.trail[(s.trailAt - 1 - i) % TRAIL + 1]
-		if not p then
-			return nil
-		end
-		if p.t <= t then
-			if not later then
-				return if t - p.t < 0.6 then p.pos else nil
-			end
-			if later.t - p.t > 1 then
-				return nil
-			end
-			return p.pos:Lerp(later.pos, (t - p.t) / (later.t - p.t))
-		end
-		later = p
-	end
-	return nil
-end
-
-function Movement.nearest(s: Body, from: Vector3, since: number): number
-	local best = (s.last - from).Magnitude
-	for _, p in s.trail do
-		if p.t >= since then
-			best = math.min(best, (p.pos - from).Magnitude)
-		end
-	end
-	return best
 end
 
 return Movement

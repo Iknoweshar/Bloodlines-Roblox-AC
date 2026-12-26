@@ -19,7 +19,7 @@ local Net = {
 	aim = event("Aim", "UnreliableRemoteEvent"),
 	traps = {} :: { RemoteEvent },
 }
-
+table.insert(Net.traps, Net.notice)
 for _, name in Config.traps do
 	table.insert(Net.traps, event(name))
 end

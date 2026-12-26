@@ -1,10 +1,11 @@
-local function detection(layer: string, weight: number, confidence: number, label: string)
+local Types = require(script.Parent.Types)
+
+local function detection(layer: string, weight: number, confidence: number, label: string): Types.Detection
 	return { layer = layer, weight = weight, confidence = confidence, label = label }
 end
 
 return {
 	mode = "restrict",
-	hints = { tampered = true },
 
 	levels = { warn = 5, restrict = 9, kick = 14 },
 	decay = 0.15,
@@ -21,35 +22,44 @@ return {
 	kicksBeforeBan = 2,
 	banDays = { 1, 7, 30, -1 },
 	banAlts = true,
+	banDevice = true,
 	appeal = "Think this is a mistake? Send the game owner your username and code.",
 	storeName = "AntiCheatHistory",
 
+	logEvery = 5,
+
 	stormPlayers = 4,
-	stormShare = 0.35,
-	stormWindow = 10,
-	stormPause = 15,
+	stormShare = 0.5,
+	stormWindow = 3,
+	stormPause = 5,
+	stormLimit = 15,
+
+	pullBack = true,
+	serverMoves = true,
+	ignoreTag = "AntiCheatIgnore",
 
 	tick = 0.2,
-	hitch = 0.6,
+	sampleEvery = 0.05,
 	spawnGrace = 2,
-	setbackHold = 0.4,
-	teleportHold = 0.8,
 	allowLimit = 5,
 	freezeCount = 3,
 	freezeWindow = 8,
 	freezeTime = 2,
 	highPing = 0.35,
 	highPingScale = 0.6,
+	stallCredit = 4,
+	firstWindow = 45,
+	firstScale = 0.3,
 
-	speedMult = 1.25,
-	speedPad = 2,
-	burst = 0.8,
-	window = 8,
-	windowMult = 1.12,
+	clientSpeed = 0,
+	speedMult = 1.1,
+	speedPad = 1,
+	burst = 0.75,
 	teleport = 45,
-	fallSpeed = 20,
-	wallTime = 8,
+	airSlack = 0.45,
 	airJumps = 0,
+	wallTime = 4,
+	pushSpeed = 150,
 	seatSpeed = 250,
 	seatReach = 25,
 	spin = 50,
@@ -57,7 +67,7 @@ return {
 	disturbRadius = 15,
 	disturbTime = 2,
 
-	equipLimit = 15,
+	equipLimit = 30,
 	equipWindow = 2,
 
 	refuseLimit = 4,
@@ -103,9 +113,11 @@ return {
 	silentSlack = 0.06,
 	silentCount = 4,
 	silentShare = 0.4,
-	muzzleReach = 10,
+	tapToShoot = false,
+	muzzleReach = 7,
 	hitRadius = 2,
-	aimTimeout = 2,
+	aimTimeout = 0.6,
+	aimRate = 100,
 	blindHits = 10,
 	accuracyShots = 40,
 	accuracyLimit = 0.92,
@@ -114,7 +126,6 @@ return {
 	banMeEvery = 20,
 	banMeTimeout = 12,
 	banMeMisses = 2,
-	hintEvery = 60,
 	silentTime = 60,
 	silentStudsMoved = 60,
 
@@ -129,16 +140,16 @@ return {
 		session = 14,
 		automation = 9,
 		aim = 12,
-	},
+	} :: { [string]: number },
 
 	detections = {
 		speed = detection("movement", 2, 0.8, "Speed hacking"),
 		teleport = detection("movement", 4, 0.7, "Teleporting"),
 		fly = detection("movement", 3, 0.8, "Flying"),
-		airjump = detection("movement", 3, 0.8, "Infinite jump"),
 		noclip = detection("movement", 3, 0.7, "Walking through walls"),
 		wallhang = detection("movement", 1, 0.4, "Flying"),
 		seat = detection("movement", 4, 0.6, "Seat exploit"),
+		vehicle = detection("movement", 3, 0.6, "Vehicle exploit"),
 
 		spin = detection("physics", 4, 0.8, "Flinging players"),
 		fling = detection("physics", 4, 0.8, "Flinging players"),
@@ -147,7 +158,6 @@ return {
 		body = detection("character", 4, 0.8, "Character tampering"),
 		tools = detection("character", 4, 0.9, "Tool exploit"),
 		toolspam = detection("character", 3, 0.6, "Tool exploit"),
-		humanoid = detection("character", 2, 0.5, "Character tampering"),
 
 		remote = detection("remote", 1, 0.8, "Remote abuse"),
 		badargs = detection("remote", 2, 0.9, "Remote abuse"),
@@ -174,7 +184,6 @@ return {
 		blind = detection("session", 5, 0.6, "Blocking aim data"),
 
 		banme = detection("session", 14, 1, "Blocking BanMe"),
-		tampered = detection("session", 2, 0.6, "Client tampering"),
 		timeout = detection("session", 14, 1, "Anti-cheat not responding"),
-	},
+	} :: { [string]: Types.Detection },
 }

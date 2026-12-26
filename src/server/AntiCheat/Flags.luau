@@ -15,10 +15,10 @@ local custom = { layer = "state", weight = 1, confidence = 0.5, label = "Exploit
 local Flags = {}
 local entries: { [Player]: Entry } = {}
 local listeners = {}
-local lastSeen: { [Player]: number } = {}
-local pausedUntil = 0
+local shaken: { [Player]: number } = {}
+local storm = { stops = 0, used = 0, since = 0 }
 
-function Flags.snapshot(_: Player): any
+Flags.snapshot = function(_: Player): any
 	return nil
 end
 
@@ -33,6 +33,7 @@ local function entryFor(plr: Player): Entry
 			restricted = 0,
 			done = false,
 			incidents = {},
+			said = {},
 		}
 		entries[plr] = d
 	end
@@ -60,21 +61,34 @@ local function total(d: Entry): number
 	return sum * (1 + Config.correlation * math.max(0, active - 1))
 end
 
-local function stormy(plr: Player, now: number): boolean
-	lastSeen[plr] = now
+local function stormy(plr: Player, layer: string, now: number): boolean
+	if layer ~= "movement" and layer ~= "physics" then
+		return false
+	end
+	shaken[plr] = now
+	if now < storm.stops then
+		return true
+	end
 	local n = 0
-	for _, at in lastSeen do
+	for _, at in shaken do
 		if now - at < Config.stormWindow then
 			n += 1
 		end
 	end
-	if n >= Config.stormPlayers and n >= #Players:GetPlayers() * Config.stormShare then
-		if now >= pausedUntil then
-			warn("[AC] too many players flagged at once, holding punishments")
-		end
-		pausedUntil = now + Config.stormPause
+	if n < Config.stormPlayers or n < #Players:GetPlayers() * Config.stormShare then
+		return false
 	end
-	return now < pausedUntil
+	if now - storm.since > 600 then
+		storm.since = now
+		storm.used = 0
+	end
+	if storm.used >= Config.stormLimit then
+		return false
+	end
+	storm.used += Config.stormPause
+	storm.stops = now + Config.stormPause
+	warn("[AC] half the server moved oddly at once, holding movement punishments")
+	return true
 end
 
 local function corroborated(d: Entry): boolean
@@ -112,23 +126,36 @@ local function enforce(plr: Player, d: Entry, level: number, label: string, now:
 	if act == RESTRICT then
 		d.restricted = now + Config.restrictTime
 	end
-	if act > 0 and (level > d.level or act >= KICK) then
+	if act >= KICK or (act > 0 and level > d.level) then
 		if act == BAN then
 			d.done = true
 			task.spawn(Punish.ban, plr, label, table.clone(d.incidents))
 		elseif act == KICK then
 			d.done = true
 			task.spawn(Punish.kick, plr, label)
-		elseif level > d.level then
-			Punish[names[act]](plr)
+		elseif act == RESTRICT then
+			Punish.restrict(plr)
+		else
+			Punish.warn(plr)
 		end
 	end
 	d.level = math.max(d.level, level)
 end
 
+local function say(plr: Player, d: Entry, reason: string, info: string?, points: number, sum: number, now: number)
+	local last = d.said[reason]
+	if last and now - last.t < Config.logEvery then
+		last.n += 1
+		return
+	end
+	local more = if last and last.n > 0 then string.format(" (%d more since)", last.n) else ""
+	d.said[reason] = { t = now, n = 0 }
+	warn(string.format("[AC] %s (%d) %s %s +%.1f = %.1f%s", plr.Name, plr.UserId, reason, info or "", points, sum, more))
+end
+
 function Flags.add(plr: Player, reason: string, info: string?, scale: number?)
-	local found: Types.Detection = Config.detections[reason] or custom
-	if plr.Parent ~= Players then
+	local found = Config.detections[reason] or custom
+	if plr.Parent ~= Players or found.weight <= 0 then
 		return
 	end
 	local now = os.clock()
@@ -144,9 +171,7 @@ function Flags.add(plr: Player, reason: string, info: string?, scale: number?)
 
 	local points = found.weight * found.confidence * (scale or 1)
 	d.layers[found.layer] = math.min((d.layers[found.layer] or 0) + points, Config.caps[found.layer])
-	if not Config.hints[reason] then
-		d.long += points
-	end
+	d.long += points
 
 	local sum = total(d)
 	local incident = {
@@ -164,12 +189,12 @@ function Flags.add(plr: Player, reason: string, info: string?, scale: number?)
 		table.remove(d.incidents, 1)
 	end
 
-	warn(string.format("[AC] %s (%d) %s %s +%.1f = %.1f", plr.Name, plr.UserId, reason, info or "", points, sum))
+	say(plr, d, reason, info, points, sum, now)
 	for _, fn in listeners do
 		task.spawn(fn, plr, reason, info, sum, incident)
 	end
 
-	if stormy(plr, now) then
+	if stormy(plr, found.layer, now) then
 		return
 	end
 	local level = levelFor(plr, d, sum)
@@ -207,6 +232,13 @@ function Flags.report(plr: Player)
 	}
 end
 
+function Flags.start()
+	if Config.mode ~= "log" and not table.find(names, Config.mode) then
+		warn(string.format('[AC] "%s" isn\'t a mode, using restrict', tostring(Config.mode)))
+		Config.mode = "restrict"
+	end
+end
+
 function Flags.listen(fn: (Player, string, string?, number, Types.Incident) -> ())
 	table.insert(listeners, fn)
 end
@@ -220,7 +252,7 @@ end
 function Flags.clear(plr: Player): number
 	local d = entries[plr]
 	entries[plr] = nil
-	lastSeen[plr] = nil
+	shaken[plr] = nil
 	if not d then
 		return 0
 	end

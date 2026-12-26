@@ -9,13 +9,16 @@ local Character = require(script.Character)
 local Check = require(script.Check)
 local Combat = require(script.Combat)
 local Config = require(script.Config)
+local Crowd = require(script.Crowd)
 local Flags = require(script.Flags)
+local Forces = require(script.Forces)
 local GameState = require(script.GameState)
 local Guard = require(script.Guard)
 local History = require(script.History)
 local Movement = require(script.Movement)
 local Net = require(script.Net)
 local Types = require(script.Types)
+local World = require(script.World)
 
 type Body = Types.Body
 
@@ -25,10 +28,12 @@ local AntiCheat = {
 	canHit = Combat.canHit,
 	canUse = Combat.canUse,
 	check = Check,
+	click = World.click,
 	flag = Flags.add,
 	guard = Guard.connect,
 	machine = GameState.machine,
 	onFlag = Flags.listen,
+	prompt = World.prompt,
 	react = Automation.react,
 	reload = Combat.reload,
 	report = Flags.report,
@@ -36,6 +41,7 @@ local AntiCheat = {
 	score = Flags.get,
 	setEnemy = Aim.setEnemy,
 	shoot = Aim.shoot,
+	touch = World.touch,
 	unguarded = Audit.unguarded,
 	watchStat = GameState.watch,
 	weapon = Combat.weapon,
@@ -45,8 +51,10 @@ local bodies: { [Player]: Body } = {}
 local order: { Player } = {}
 local cursor = 0
 local owed = 0
+local sampledAt = 0
 local errorAt = -math.huge
 local started = false
+local warned = false
 
 local function drop(plr: Player, char: Model?)
 	local s = bodies[plr]
@@ -56,16 +64,32 @@ local function drop(plr: Player, char: Model?)
 	end
 end
 
+local function current(plr: Player, char: Model): boolean
+	return plr.Parent == Players and plr.Character == char
+end
+
 local function onCharacter(plr: Player, char: Model)
 	drop(plr)
-	local root = char:WaitForChild("HumanoidRootPart", 10) :: BasePart?
-	local hum = char:WaitForChild("Humanoid", 10) :: Humanoid?
-	if root and hum and plr.Parent == Players and plr.Character == char then
-		drop(plr)
-		local s = Movement.new(plr, char, root, hum, os.clock())
-		bodies[plr] = s
-		Character.watch(s)
+	local root = char:WaitForChild("HumanoidRootPart", 30) :: BasePart?
+	local hum = char:WaitForChild("Humanoid", 30) :: Humanoid?
+	if not root or not hum then
+		return
 	end
+	while current(plr, char) and not char:IsDescendantOf(workspace) do
+		char.AncestryChanged:Wait()
+	end
+	task.wait()
+	if not current(plr, char) or not root.Parent then
+		return
+	end
+
+	drop(plr)
+	local s = Movement.new(plr, char, root, hum, os.clock())
+	bodies[plr] = s
+	Combat.respawned(plr)
+	Character.watch(s)
+	Forces.watch(s)
+	Movement.watch(s)
 end
 
 local function onPlayer(plr: Player)
@@ -110,18 +134,18 @@ local function step(plr: Player, now: number)
 		if stuck then
 			drop(plr)
 			Flags.add(plr, "body")
-			task.spawn(plr.LoadCharacter, plr)
+			task.spawn(plr.LoadCharacterAsync, plr)
 		end
 		return
 	end
 
 	local ping = plr:GetNetworkPing()
-	local reason, info = Movement.step(s, now, ping)
+	local reason, info, scale = Movement.step(s, now, ping)
 	if reason then
-		local victim = reason ~= "spin" and reason ~= "fling" and reason ~= "badpos" and Movement.disturbed(s, bodies, now)
-		if not victim then
-			Flags.add(plr, reason, info, if ping > Config.highPing then Config.highPingScale else 1)
-			if Config.mode ~= "log" and reason ~= "wallhang" then
+		local shaken = reason == "spin" or reason == "fling" or reason == "badpos"
+		if shaken or not Movement.disturbed(s, now) then
+			Flags.add(plr, reason, info, scale)
+			if scale == 1 and Config.pullBack and Config.mode ~= "log" then
 				Movement.offence(s, now)
 			end
 		end
@@ -129,29 +153,51 @@ local function step(plr: Player, now: number)
 	if bodies[plr] ~= s then
 		return
 	end
-	Character.step(s, now)
+	Character.step(s)
 	BanMe.step(plr, s, now)
 
-	local quiet = now - math.max(s.born, Aim.lastSeen(plr))
+	local quiet = now - math.max(s.mutedAt, Aim.lastSeen(plr))
 	if quiet < 1 then
 		s.moved = 0
 	elseif quiet > Config.silentTime and s.moved > Config.silentStudsMoved then
 		s.moved = 0
-		s.born = now
-		Flags.add(plr, "timeout")
+		s.mutedAt = now
+		if Aim.heard() then
+			Flags.add(plr, "timeout")
+		elseif not warned then
+			warned = true
+			warn("[AC] no player has sent any aim data yet, is the client half installed?")
+		end
+	end
+end
+
+local function guarded(fn: (Player, number) -> (), plr: Player, now: number)
+	local ok, err = pcall(fn, plr, now)
+	if not ok and now - errorAt > 10 then
+		errorAt = now
+		warn("[AC] " .. tostring(err))
+	end
+end
+
+local function sample(plr: Player, now: number)
+	local s = bodies[plr]
+	if s then
+		Movement.sample(s, now, Aim.lastSeen(plr))
 	end
 end
 
 local function pump(now: number, dt: number)
+	if now - sampledAt > Config.sampleEvery - 0.01 then
+		sampledAt = now
+		for _, plr in order do
+			guarded(sample, plr, now)
+		end
+	end
 	owed = math.min(owed + #order * dt / Config.tick, #order)
 	while owed >= 1 and #order > 0 do
 		owed -= 1
 		cursor = cursor % #order + 1
-		local ok, err = pcall(step, order[cursor], now)
-		if not ok and now - errorAt > 10 then
-			errorAt = now
-			warn("[AC] " .. tostring(err))
-		end
+		guarded(step, order[cursor], now)
 	end
 end
 
@@ -196,11 +242,16 @@ function AntiCheat.start()
 		return
 	end
 	started = true
+	Flags.start()
+	Crowd.start(bodies)
 	Aim.start(bodies)
 	Combat.start(bodies)
 	BanMe.start()
-	Guard.position = AntiCheat.position
-	Flags.snapshot = function(plr)
+	Guard.position = function(plr)
+		local s = bodies[plr]
+		return AntiCheat.position(plr), s and s.last
+	end
+	Flags.snapshot = function(plr): any
 		local s = bodies[plr]
 		if not s then
 			return nil
@@ -216,18 +267,22 @@ function AntiCheat.start()
 	for _, plr in Players:GetPlayers() do
 		onPlayer(plr)
 	end
-	game:BindToClose(History.flush)
+	game:BindToClose(function()
+		for _, plr in table.clone(order) do
+			onLeave(plr)
+		end
+		History.flush()
+	end)
 
 	task.delay(5, Audit.run)
 
-	RunService.Heartbeat:Connect(function(dt)
-		local now = os.clock()
-		if dt > Config.hitch then
-			for _, s in bodies do
-				Movement.allow(s, now, 0.5)
-			end
+	workspace.ChildAdded:Connect(function(v)
+		if v:IsA("Explosion") then
+			Forces.blast(bodies, v, os.clock())
 		end
-		pump(now, dt)
+	end)
+	RunService.PostSimulation:Connect(function(dt)
+		pump(os.clock(), dt)
 	end)
 end
 

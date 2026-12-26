@@ -8,47 +8,29 @@ local Guard = require(script.Parent.Guard)
 local Net = require(script.Parent.Net)
 local Types = require(script.Parent.Types)
 
-type Ask = { token: number, sent: { [number]: boolean }, hinted: number, at: number, waiting: boolean, next: number, missed: number }
-
-local names = { "hooked function", "locked metatable changed", "redirected raycast" }
+type Ask = { token: number, sent: { [number]: boolean }, at: number, waiting: boolean, next: number, missed: number }
 
 local BanMe = {}
 local asks: { [Player]: Ask } = {}
 local rng = Random.new()
 
-local function onReply(plr: Player, token: number, found: number)
+local function onReply(plr: Player, token: number)
 	local a = asks[plr]
-	if not a or a.sent[token] == nil then
+	if not a or not a.sent[token] then
 		Flags.add(plr, "banme", "wrong reply", 0.4)
 		return
 	end
-	if not a.sent[token] then
-		return
-	end
-	a.sent[token] = false
+	a.sent[token] = nil
 	if token == a.token then
 		a.waiting = false
 		a.missed = 0
 	end
-
-	local now = os.clock()
-	if found == 0 or now - a.hinted < Config.hintEvery then
-		return
-	end
-	a.hinted = now
-	local seen = {}
-	for i, name in names do
-		if bit32.btest(found, bit32.lshift(1, i - 1)) then
-			table.insert(seen, name)
-		end
-	end
-	Flags.add(plr, "tampered", table.concat(seen, ", "))
 end
 
 function BanMe.step(plr: Player, s: Types.Body, now: number)
 	local a = asks[plr]
 	if not a then
-		a = { token = 0, sent = {}, hinted = -1e3, at = now, waiting = false, next = now + rng:NextNumber(5, 15), missed = 0 }
+		a = { token = 0, sent = {}, at = now, waiting = false, next = now + rng:NextNumber(5, 15), missed = 0 }
 		asks[plr] = a
 	end
 
@@ -84,7 +66,7 @@ function BanMe.start()
 		rate = 1,
 		burst = 5,
 		always = true,
-		args = { Check.number(1, 2 ^ 31, true), Check.number(0, 7, true) },
+		args = { Check.number(1, 2 ^ 31, true) },
 	}, onReply)
 end
 

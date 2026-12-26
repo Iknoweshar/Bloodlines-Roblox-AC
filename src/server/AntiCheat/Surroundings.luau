@@ -1,73 +1,180 @@
+local CollectionService = game:GetService("CollectionService")
+
+local Config = require(script.Parent.Config)
+local Crowd = require(script.Parent.Crowd)
+local Loose = require(script.Parent.Loose)
+local Trail = require(script.Parent.Trail)
 local Types = require(script.Parent.Types)
 
 type Body = Types.Body
 
-local FOOT = Vector3.new(3, 1, 3)
-local NEAR = Vector3.new(6, 6, 6)
+local DOWN = Vector3.new(0, -1, 0)
+local FOOT = Vector3.new(2.4, 1, 2.4)
+local REACH = Vector3.new(5, 6, 5)
 local WATER = Vector3.new(2, 2, 2)
+local SLACK = 2
+
+local sides: { Vector3 } = {}
+for i = 0, 7 do
+	table.insert(sides, Vector3.new(math.cos(i * math.pi / 4), 0, math.sin(i * math.pi / 4)))
+end
 
 local Surroundings = {}
 
-local function carried(plr: Player, part: BasePart): boolean
-	if part.Anchored then
-		return false
-	end
-	local ok, owner = pcall(part.GetNetworkOwner, part)
-	return ok and owner == plr
+local function flat(v: Vector3): Vector3
+	return Vector3.new(v.X, 0, v.Z)
 end
 
-function Surroundings.ground(s: Body, pos: Vector3, extra: number): boolean
-	local reach = s.hum.HipHeight + s.root.Size.Y / 2 + extra
-	local from = CFrame.new(pos)
-	local hit = workspace:Blockcast(from, FOOT, Vector3.new(0, -reach, 0), s.ray)
-	if not hit then
-		return false
-	end
-	if not carried(s.plr, hit.Instance) then
-		return true
-	end
-
+local function without(s: Body, water: boolean): RaycastParams
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { s.char }
 	params.RespectCanCollide = true
-	params.IgnoreWater = true
+	params.IgnoreWater = not water
 	params.CollisionGroup = s.root.CollisionGroup
-	local skip: { Instance } = { s.char }
-	for _ = 1, 4 do
-		table.insert(skip, hit.Instance)
-		reach += math.min(hit.Instance.Size.Magnitude, 20)
-		params.FilterDescendantsInstances = skip
-		hit = workspace:Blockcast(from, FOOT, Vector3.new(0, -reach, 0), params)
+	return params
+end
+
+local function firm(s: Body, part: BasePart): boolean
+	if Loose.solid(part) then
+		return true
+	end
+	local other = Crowd.of(part)
+	return other ~= nil and Crowd.steady(s, other)
+end
+
+local function thickness(part: BasePart): number
+	local cf, size = part.CFrame, part.Size
+	return math.abs(cf.RightVector.Y) * size.X + math.abs(cf.UpVector.Y) * size.Y + math.abs(cf.LookVector.Y) * size.Z
+end
+
+local function holding(s: Body, hit: RaycastResult?): BasePart?
+	local params = nil
+	for _ = 1, 8 do
 		if not hit then
-			return false
+			return nil
 		end
-		if not carried(s.plr, hit.Instance) then
+		local part = hit.Instance
+		if firm(s, part) then
+			return part
+		end
+		params = params or without(s, true)
+		params:AddToFilter(part)
+		local from = hit.Position + Vector3.new(0, 0.1, 0)
+		local depth = thickness(part) + 2.5
+		hit = workspace:Raycast(from, DOWN * depth, params)
+		if not hit and Surroundings.water(from + DOWN * depth) then
+			return part
+		end
+	end
+	return nil
+end
+
+function Surroundings.height(s: Body): number
+	return s.hum.HipHeight + s.root.Size.Y / 2 + s.legs
+end
+
+function Surroundings.under(s: Body, pos: Vector3): (BasePart?, number)
+	local height = Surroundings.height(s)
+	local hit = workspace:Raycast(pos, DOWN * (height + SLACK), s.ray)
+	local part = holding(s, hit)
+	return part, if hit then hit.Position.Y + height else pos.Y
+end
+
+function Surroundings.ground(s: Body, pos: Vector3): (BasePart?, number)
+	local height = Surroundings.height(s)
+	local reach = height + SLACK
+	local part, y = Surroundings.under(s, pos)
+	if part then
+		return part, y
+	end
+
+	local hit = workspace:Blockcast(CFrame.new(pos), FOOT, DOWN * (reach - 0.5), s.ray)
+	if hit then
+		local level = Vector3.new(pos.X, hit.Position.Y + 0.4, pos.Z)
+		local edge = hit.Position + Vector3.new(0, 0.4, 0)
+		if (edge - level).Magnitude < 0.1 or not workspace:Raycast(level, edge - level, s.ray) then
+			part = holding(s, hit)
+			if part then
+				return part, hit.Position.Y + height
+			end
+		end
+	end
+
+	for i = 1, 8, 2 do
+		local side = sides[i] * 1.2
+		local wall = workspace:Raycast(pos, side, s.ray)
+		if wall then
+			side = sides[i] * math.max(0, wall.Distance - 0.1)
+		end
+		hit = workspace:Raycast(pos + side, DOWN * reach, s.ray)
+		part = holding(s, hit)
+		if part and hit then
+			return part, hit.Position.Y + height
+		end
+	end
+	return nil, pos.Y
+end
+
+function Surroundings.ledge(s: Body, pos: Vector3): boolean
+	local reach = DOWN * (Surroundings.height(s) + 2.5)
+	for _, side in sides do
+		local hit = workspace:Raycast(pos + side * 1.6, reach, s.ray)
+		if hit and Loose.solid(hit.Instance) then
 			return true
 		end
 	end
 	return false
 end
 
-function Surroundings.wall(s: Body, pos: Vector3): (boolean, boolean)
-	local near = false
-	for _, part in workspace:GetPartBoundsInBox(CFrame.new(pos), NEAR, s.overlap) do
-		if not carried(s.plr, part) then
-			if part:IsA("TrussPart") then
-				return true, true
-			end
-			near = true
+function Surroundings.ladder(s: Body, pos: Vector3): boolean
+	for _, part in workspace:GetPartBoundsInBox(CFrame.new(pos), REACH, s.overlap) do
+		if part:IsA("TrussPart") and Loose.solid(part) then
+			return true
 		end
 	end
-	return near, false
+	local look = flat(s.root.CFrame.LookVector)
+	if look.Magnitude < 0.1 then
+		return false
+	end
+	look = look.Unit * 2.5
+	for _, dir in { look, Vector3.new(-look.Z, 0, look.X), Vector3.new(look.Z, 0, -look.X), -look } do
+		local rungs, was = 0, false
+		for y = -3, 2, 0.5 do
+			local hit = workspace:Raycast(pos + Vector3.new(0, y, 0), dir, s.ray)
+			local solid = hit ~= nil and Loose.solid(hit.Instance)
+			if solid and not was then
+				rungs += 1
+			end
+			was = solid
+		end
+		if rungs >= 2 then
+			return true
+		end
+	end
+	return false
+end
+
+function Surroundings.touching(s: Body, pos: Vector3): boolean
+	local reach = s.root.Size.X / 2 + 1
+	for _, y in { -2, 0, 1.5 } do
+		for _, dir in sides do
+			local hit = workspace:Raycast(pos + Vector3.new(0, y, 0), dir * reach, s.ray)
+			if hit and Loose.solid(hit.Instance) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function Surroundings.water(pos: Vector3): boolean
 	local region = Region3.new(pos - WATER, pos + WATER):ExpandToGrid(4)
 	local mats = workspace.Terrain:ReadVoxels(region, 4)
-	for x = 1, mats.Size.X do
-		for y = 1, mats.Size.Y do
-			for z = 1, mats.Size.Z do
-				if mats[x][y][z] == Enum.Material.Water then
+	for _, layer in mats do
+		if type(layer) == "table" then
+			for _, row in layer do
+				if table.find(row, Enum.Material.Water) then
 					return true
 				end
 			end
@@ -76,33 +183,174 @@ function Surroundings.water(pos: Vector3): boolean
 	return false
 end
 
-function Surroundings.blocked(s: Body, from: Vector3, to: Vector3): string?
+local function spot(part: BasePart, y: number, pos: Vector3): Types.Spot
+	local lift = if part.Anchored then part:GetVelocityAtPosition(pos).Y else 0
+	return { y = y, lift = lift, part = part, on = Crowd.of(part) }
+end
+
+function Surroundings.floor(s: Body, pos: Vector3, extra: number): Types.Spot?
+	local height = Surroundings.height(s)
+	local hit = workspace:Raycast(pos, DOWN * (height + SLACK + extra), s.ray)
+	local part = holding(s, hit)
+	return if hit and part then spot(part, hit.Position.Y + height, pos) else nil
+end
+
+function Surroundings.support(s: Body, pos: Vector3): Types.Spot?
+	local part, y = Surroundings.ground(s, pos)
+	if part then
+		return spot(part, y, pos)
+	end
+	return if Surroundings.water(pos) or Surroundings.ladder(s, pos) then { y = pos.Y, lift = 0 } else nil
+end
+
+function Surroundings.slope(s: Body, from: Vector3, to: Vector3): boolean
+	local steps = math.clamp(math.ceil((to - from).Magnitude / 4), 1, 16)
+	for i = 1, steps do
+		if not Surroundings.ground(s, from:Lerp(to, i / steps)) then
+			return false
+		end
+	end
+	return true
+end
+
+local function passable(s: Body, part: BasePart): boolean
+	local movedAt = s.moving[part]
+	return (movedAt ~= nil and os.clock() - movedAt < 2) or CollectionService:HasTag(part, Config.ignoreTag)
+end
+
+local function obstacle(s: Body, from: Vector3, to: Vector3): BasePart?
+	local params = s.ray
+	for _ = 1, 10 do
+		local hit = workspace:Raycast(from, to - from, params)
+		if not hit then
+			return nil
+		end
+		local part = hit.Instance
+		if part == workspace.Terrain then
+			return part
+		end
+		local loose = not part:IsGrounded()
+		if not loose and not passable(s, part) then
+			return part
+		end
+		if params == s.ray then
+			params = without(s, false)
+		end
+		params:AddToFilter(part)
+		if loose then
+			params:AddToFilter(part:GetConnectedParts(true) :: any)
+		end
+	end
+	return nil
+end
+
+local function avoidable(s: Body, from: Vector3, to: Vector3): boolean
 	local move = to - from
-	local hit = workspace:Raycast(from, move, s.ray)
-	if not hit or not (hit.Instance.Anchored or hit.Instance == workspace.Terrain) then
-		return nil
+	local side = Vector3.new(-move.Z, 0, move.X)
+	local middle = from + move / 2
+	local far, room = move.Magnitude > 6, s.budget + 4
+	local turns = { middle + Vector3.new(0, 7, 0) }
+	if side.Magnitude > 0.1 then
+		side = side.Unit
+		for _, wide in if far then { 2.5, move.Magnitude * 0.4, move.Magnitude * 0.8 } else { 2.5 } do
+			table.insert(turns, middle + side * wide)
+			table.insert(turns, middle - side * wide)
+		end
+	end
+	if far then
+		table.insert(turns, Vector3.new(from.X, to.Y, to.Z))
+		table.insert(turns, Vector3.new(to.X, to.Y, from.Z))
 	end
 
-	local side = Vector3.new(-move.Z, 0, move.X)
-	if side.Magnitude > 0.1 then
-		side = side.Unit * 2.5
-		for _, offset in { side, -side } do
-			local mid = from + move / 2 + offset
-			if not workspace:Raycast(from, mid - from, s.ray) and not workspace:Raycast(mid, to - mid, s.ray) then
-				return nil
+	local first: { Vector3 }, second: { Vector3 } = {}, {}
+	for _, turn in turns do
+		if (turn - from).Magnitude + (to - turn).Magnitude < room then
+			local leaves, arrives = not obstacle(s, from, turn), not obstacle(s, turn, to)
+			if leaves and arrives then
+				return true
+			end
+			if leaves then
+				table.insert(first, turn)
+			elseif arrives then
+				table.insert(second, turn)
 			end
 		end
 	end
-	return hit.Instance.Name
+	for _, a in if s.stall > 0 then first else {} do
+		for _, b in second do
+			if (a - from).Magnitude + (b - a).Magnitude + (to - b).Magnitude < room and not obstacle(s, a, b) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
-function Surroundings.fastPart(s: Body, pos: Vector3, radius: number, speed: number): boolean
-	for _, part in workspace:GetPartBoundsInRadius(pos, radius, s.overlap) do
-		if not part.Anchored and part.AssemblyLinearVelocity.Magnitude > speed and not carried(s.plr, part) then
+function Surroundings.blocked(s: Body, from: Vector3, to: Vector3): BasePart?
+	local wall = obstacle(s, from, to)
+	return if wall and not avoidable(s, from, to) then wall else nil
+end
+
+function Surroundings.crossed(s: Body, pos: Vector3): BasePart?
+	if not obstacle(s, s.clear, pos) then
+		return nil
+	end
+	local from = s.clear
+	for _, sample in Trail.since(s, s.clearAt) do
+		local wall = Surroundings.blocked(s, from, sample.pos)
+		if wall then
+			return wall
+		end
+		from = sample.pos
+	end
+	return Surroundings.blocked(s, from, pos)
+end
+
+function Surroundings.survey(s: Body, pos: Vector3, now: number): { { part: BasePart, cf: CFrame } }
+	local moved = {}
+	for part, cf in s.nearby do
+		if part.CFrame ~= cf then
+			s.moving[part] = now
+			table.insert(moved, { part = part, cf = cf })
+		end
+	end
+	table.clear(s.nearby)
+	for _, part in workspace:GetPartBoundsInRadius(pos, 25, s.overlap) do
+		if part:IsGrounded() then
+			s.nearby[part] = part.CFrame
+		end
+	end
+	s.surveyAt = now
+	return moved
+end
+
+function Surroundings.spawn(s: Body, pos: Vector3): boolean
+	for _, part in workspace:GetPartBoundsInRadius(pos, 12) do
+		if part:IsA("SpawnLocation") and part.Enabled and (part.Neutral or part.TeamColor == s.plr.TeamColor) then
 			return true
 		end
 	end
 	return false
+end
+
+function Surroundings.gap(cf: CFrame, size: Vector3, pos: Vector3): number
+	local at, half = cf:PointToObjectSpace(pos), size / 2
+	return Vector3.new(
+		math.max(0, math.abs(at.X) - half.X),
+		math.max(0, math.abs(at.Y) - half.Y),
+		math.max(0, math.abs(at.Z) - half.Z)
+	).Magnitude
+end
+
+function Surroundings.fastest(s: Body, pos: Vector3, radius: number): number
+	local top = 0
+	for _, part in workspace:GetPartBoundsInRadius(pos, radius, s.overlap) do
+		local speed = part:GetVelocityAtPosition(pos).Magnitude
+		if speed > top and Loose.mover(part) ~= s.plr then
+			top = speed
+		end
+	end
+	return top
 end
 
 return Surroundings

@@ -1,11 +1,8 @@
 local Config = require(script.Parent.Config)
 local Flags = require(script.Parent.Flags)
-local Surroundings = require(script.Parent.Surroundings)
 local Types = require(script.Parent.Types)
 
 type Body = Types.Body
-
-local State = Enum.HumanoidStateType
 
 local Character = {}
 
@@ -35,6 +32,7 @@ function Character.watch(s: Body)
 	table.insert(s.conns, s.char.ChildRemoved:Connect(function(v)
 		if v:IsA("Tool") then
 			s.tools -= 1
+			s.equipped[v] = nil
 		end
 	end))
 end
@@ -54,60 +52,17 @@ function Character.broken(s: Body, now: number): (boolean, boolean)
 	if s.hum.Health <= 0 then
 		return true, false
 	end
-	s.gone = s.gone or now
-	return true, s.char.Parent ~= nil and now - s.gone > 3
+	local since = s.gone or now
+	s.gone = since
+	return true, s.char.Parent ~= nil and now - since > 3
 end
 
-local function spoofed(s: Body): string?
-	local state = s.hum:GetState()
-	if state == State.StrafingNoPhysics then
-		return "no physics state"
-	end
-	if state == State.Seated and not s.hum.SeatPart then
-		return "seated without a seat"
-	end
-	if state == State.Swimming and not Surroundings.water(s.root.Position) then
-		return "swimming without water"
-	end
-	if state == State.Climbing and not Surroundings.wall(s, s.root.Position) then
-		return "climbing nothing"
-	end
-	return nil
-end
-
-function Character.step(s: Body, now: number)
+function Character.step(s: Body)
 	s.stacked = if s.tools > 1 then s.stacked + 1 else 0
 	if s.stacked >= 3 then
 		s.stacked = 0
 		s.hum:UnequipTools()
 		Flags.add(s.plr, "tools", s.tools .. " equipped")
-	end
-
-	local pos = s.root.Position
-	if s.hum.Health <= 0 then
-		if not s.died then
-			s.died = now
-			s.diedAt = pos
-		elseif s.diedAt and now >= s.exempt then
-			local gap = pos - s.diedAt
-			if Vector3.new(gap.X, 0, gap.Z).Magnitude > 60 then
-				s.diedAt = nil
-				Flags.add(s.plr, "undead", "moved after death", 0.5)
-			end
-		end
-		return
-	end
-	s.died = nil
-
-	if now < s.exempt then
-		s.odd = 0
-		return
-	end
-	local why = spoofed(s)
-	s.odd = if why then s.odd + 1 else 0
-	if s.odd >= 10 then
-		s.odd = 0
-		Flags.add(s.plr, "humanoid", why)
 	end
 end
 

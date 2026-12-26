@@ -3,16 +3,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
-local net = ReplicatedStorage:WaitForChild("Net", 20)
-if not net then
-	warn("[AC] the server half isn't installed")
-	return
-end
-
-local tamper = require(script.Parent:WaitForChild("Tamper"))
+local net = ReplicatedStorage:WaitForChild("Net")
 
 local plr = Players.LocalPlayer
-local aim = net:WaitForChild("Aim")
+local aim = net:WaitForChild("Aim") :: UnreliableRemoteEvent
 
 local pointer = {
 	[Enum.UserInputType.MouseMovement] = true,
@@ -23,12 +17,13 @@ local pointer = {
 	[Enum.UserInputType.Keyboard] = true,
 }
 
-local banMe = net:WaitForChild("BanMe")
+local banMe = net:WaitForChild("BanMe") :: RemoteEvent
 banMe.OnClientEvent:Connect(function(token)
-	banMe:FireServer(token, tamper())
+	banMe:FireServer(token)
 end)
 
-net:WaitForChild("Notice").OnClientEvent:Connect(function(text)
+local notice = net:WaitForChild("Notice") :: RemoteEvent
+notice.OnClientEvent:Connect(function(text)
 	pcall(StarterGui.SetCore, StarterGui, "SendNotification", { Title = "Anti-cheat", Text = text, Duration = 6 })
 end)
 

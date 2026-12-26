@@ -5,7 +5,9 @@ local RunService = game:GetService("RunService")
 local plr = Players.LocalPlayer
 local control = ReplicatedStorage:WaitForChild("SelfTest")
 local guarded = ReplicatedStorage:WaitForChild("SelfTestGuarded")
+local far = ReplicatedStorage:WaitForChild("SelfTestFar")
 local swing = ReplicatedStorage:WaitForChild("SelfTestSwing")
+local shoot = ReplicatedStorage:WaitForChild("SelfTestShoot")
 
 local function each(seconds, fn)
 	local stop = os.clock() + seconds
@@ -56,6 +58,12 @@ cases["noclip"] = function(root)
 	root.CFrame += Vector3.new(8, 0, 0)
 end
 
+cases["walking through a wall"] = function(root, hum)
+	local wall = workspace:WaitForChild("Wall")
+	wall.CanCollide = false
+	hum:MoveTo(root.Position + Vector3.new(12, 0, 0))
+end
+
 cases["spin"] = function(root)
 	each(3, function()
 		root.AssemblyAngularVelocity = Vector3.new(0, 900, 0)
@@ -83,6 +91,21 @@ cases["teleport, hit, teleport back"] = function(root)
 	end
 end
 
+local function fire()
+	local from = workspace.CurrentCamera.CFrame.Position
+	local at = workspace:WaitForChild("Dummy"):GetPivot().Position
+	shoot:FireServer(from, (at - from).Unit)
+end
+cases["shooting"] = fire
+cases["shooting through a wall"] = fire
+
+cases["remote from too far away"] = function()
+	for _ = 1, 6 do
+		far:FireServer()
+		task.wait(0.3)
+	end
+end
+
 cases["bad arguments"] = function()
 	guarded:FireServer("not a number")
 end
@@ -101,7 +124,8 @@ control.OnClientEvent:Connect(function(name)
 	local char = plr.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if root and hum then
-		cases[name](root, hum)
+	local case = cases[name]
+	if root and hum and case then
+		case(root, hum)
 	end
 end)

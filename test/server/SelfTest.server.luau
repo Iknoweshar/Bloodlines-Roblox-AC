@@ -1,11 +1,15 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local AntiCheat = require(ServerScriptService.Server.AntiCheat)
 local Config = require(ServerScriptService.Server.AntiCheat.Config)
 Config.mode = "log"
+
+local AWAY = CFrame.new(0, -300, 0)
+local check = AntiCheat.check
 
 local function remote(name)
 	local r = Instance.new("RemoteEvent")
@@ -16,25 +20,44 @@ end
 
 local control = remote("SelfTest")
 local guarded = remote("SelfTestGuarded")
+local far = remote("SelfTestFar")
 local swing = remote("SelfTestSwing")
+local shoot = remote("SelfTestShoot")
 
-AntiCheat.guard(guarded, { rate = 5, args = { AntiCheat.check.number(0, 10) } }, function() end)
+local function held(plr)
+	return plr.Character:FindFirstChildOfClass("Tool")
+end
+
 AntiCheat.weapon("SelfTestSword", { kind = "melee", damage = 10, range = 8, cooldown = 0.5 })
+AntiCheat.weapon("SelfTestGun", { kind = "gun", damage = 10, range = 200, cooldown = 0.2 })
+AntiCheat.guard(guarded, { rate = 5, args = { check.number(0, 10) } }, function() end)
+AntiCheat.guard(far, {
+	args = {},
+	range = 20,
+	near = function()
+		return Vector3.new(0, 500, 0)
+	end,
+}, function() end)
 AntiCheat.guard(swing, { rate = 30, args = {} }, function(plr)
-	AntiCheat.attack(plr, plr.Character:FindFirstChildOfClass("Tool"))
+	AntiCheat.attack(plr, held(plr))
+end)
+AntiCheat.guard(shoot, { rate = 30, args = { check.vector(), check.direction } }, function(plr, from, dir)
+	AntiCheat.attack(plr, held(plr), from, dir)
 end)
 
-local function part(name, size, parent)
-	local p = Instance.new("Part")
+local function part(name, size, parent, class)
+	local p = Instance.new(class or "Part")
 	p.Name = name
 	p.Size = size
 	p.Anchored = true
-	p.Position = Vector3.new(0, -300, 0)
+	p.CFrame = AWAY
 	p.Parent = parent
 	return p
 end
 
-local wall = part("Wall", Vector3.new(1, 40, 60), workspace)
+local lift = part("Lift", Vector3.new(14, 1, 14), workspace)
+local seat = part("Chair", Vector3.new(2, 1, 2), workspace, "Seat")
+
 local dummy = Instance.new("Model")
 dummy.Name = "Dummy"
 local body = part("HumanoidRootPart", Vector3.new(2, 5, 1), dummy)
@@ -49,30 +72,79 @@ dummy.Parent = workspace
 CollectionService:AddTag(dummy, "AntiCheatTarget")
 
 local seen = {}
-local tamper = {}
+local session = {}
 AntiCheat.onFlag(function(_, reason, info)
-	if reason == "banme" or reason == "tampered" then
-		table.insert(tamper, reason .. " " .. tostring(info))
+	if reason == "banme" or reason == "timeout" then
+		table.insert(session, reason .. " " .. tostring(info))
 		return
 	end
 	seen[reason] = (seen[reason] or 0) + 1
 end)
 
+local function moveAway(_, char)
+	char:PivotTo(char:GetPivot() + Vector3.new(0, 0, 100))
+end
+
+local function raise(_, _, root)
+	local from = CFrame.new(root.Position.X, -0.45, root.Position.Z)
+	local began = os.clock()
+	local t = 0
+	while t < 9 do
+		local up = if t < 4 then t / 4 elseif t < 5 then 1 else (9 - t) / 4
+		lift.CFrame = from + Vector3.new(0, 16 * up, 0)
+		RunService.Heartbeat:Wait()
+		t = os.clock() - began
+	end
+	lift.CFrame = AWAY
+end
+
+local function sitDown(_, _, root, hum)
+	seat.CFrame = root.CFrame * CFrame.new(0, -2.5, -6)
+	seat:Sit(hum)
+	task.wait(3)
+	local weld = seat:FindFirstChild("SeatWeld")
+	if weld then
+		weld:Destroy()
+	end
+	hum.Sit = false
+	task.wait(0.5)
+	seat.CFrame = AWAY
+end
+
+local function respawn(plr)
+	plr:LoadCharacterAsync()
+end
+
 local cases = {
-	{ name = "walking and jumping", clean = true },
+	{ name = "walking and jumping", clean = 12 },
+	{ name = "server teleport", clean = 4, server = moveAway },
+	{ name = "riding a lift", clean = 11, server = raise },
+	{ name = "sitting and standing up", clean = 6, server = sitDown },
+
 	{ name = "faster walkspeed", flag = "speed" },
 	{ name = "moving too fast", flag = "speed" },
 	{ name = "teleport", flag = "teleport" },
 	{ name = "fly", flag = "fly" },
 	{ name = "noclip", flag = "noclip", wall = 4 },
+	{ name = "walking through a wall", flag = "noclip", wall = 4 },
 	{ name = "spin", flag = "spin" },
-	{ name = "hit in range", damage = true, dummy = 5 },
-	{ name = "hit from far away", damage = false, dummy = 40 },
-	{ name = "teleport, hit, teleport back", damage = false, dummy = 40 },
+
+	{ name = "hit in range", damage = true, ahead = 5 },
+	{ name = "hit from far away", damage = false, ahead = 40 },
+	{ name = "teleport, hit, teleport back", damage = false, ahead = 40 },
+	{ name = "shooting", damage = true, side = 20, tool = "SelfTestGun" },
+	{ name = "shooting through a wall", damage = false, side = 20, wall = 4, tool = "SelfTestGun" },
+
 	{ name = "bad arguments", flag = "badargs" },
+	{ name = "remote from too far away", flag = "reach" },
 	{ name = "remote flood", flag = "remote" },
 	{ name = "trap remote", flag = "trap" },
+
+	{ name = "respawning", clean = 8, server = respawn },
+	{ name = "flying gets pulled back", client = "fly", pulled = true },
 }
+
+local tools = {}
 
 local function list()
 	local out = {}
@@ -82,29 +154,62 @@ local function list()
 	return if #out > 0 then table.concat(out, ", ") else "nothing"
 end
 
+local function flight(plr, floor)
+	local up = 0
+	for _ = 1, 50 do
+		local pos = AntiCheat.position(plr)
+		if pos and pos.Y > floor + 8 then
+			up += 1
+		end
+		task.wait(0.1)
+	end
+	return up <= 15, string.format("stayed up for %.1fs", up / 10)
+end
+
 local function run(plr, case)
-	local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-	if not root then
+	local char = plr.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum then
 		return false, "no character"
 	end
-	if case.wall then
-		wall.Position = root.Position + Vector3.new(case.wall, 0, 0)
+	if case.tool and tools[case.tool] then
+		hum:EquipTool(tools[case.tool])
 	end
-	if case.dummy then
-		dummy:PivotTo(CFrame.new(root.Position + root.CFrame.LookVector * case.dummy))
+	local wall = if case.wall then part("Wall", Vector3.new(1, 40, 60), workspace) else nil
+	if wall then
+		wall.CFrame = CFrame.new(root.Position + Vector3.new(case.wall, 0, 0))
+	end
+	if case.ahead then
+		dummy:PivotTo(CFrame.new(root.Position + root.CFrame.LookVector * case.ahead))
+	elseif case.side then
+		dummy:PivotTo(CFrame.new(root.Position + Vector3.new(case.side, 0, 0)))
 	end
 	task.wait(0.5)
+
 	table.clear(seen)
 	dummyHum.Health = 1000
-	control:FireClient(plr, case.name)
+	if case.pulled then
+		Config.mode = "restrict"
+	end
+	local floor = root.Position.Y
+	control:FireClient(plr, case.client or case.name)
+	if case.server then
+		task.spawn(case.server, plr, char, root, hum)
+	end
+	if case.pulled then
+		return flight(plr, floor)
+	end
 
-	local stop = os.clock() + (if case.clean then 12 elseif case.flag then 10 else 4)
+	local stop = os.clock() + (case.clean or if case.flag then 10 else 4)
 	repeat
 		task.wait(0.1)
 	until os.clock() > stop or (case.flag and seen[case.flag])
 
-	wall.Position = Vector3.new(0, -300, 0)
-	dummy:PivotTo(CFrame.new(0, -300, 0))
+	if wall then
+		wall:Destroy()
+	end
+	dummy:PivotTo(AWAY)
 	if case.clean then
 		return next(seen) == nil, "flagged " .. list()
 	elseif case.flag then
@@ -116,15 +221,18 @@ end
 
 local plr = Players:GetPlayers()[1] or Players.PlayerAdded:Wait()
 local char = plr.Character or plr.CharacterAdded:Wait()
-local tool = Instance.new("Tool")
-tool.Name = "SelfTestSword"
-tool.RequiresHandle = false
-tool.Parent = plr:WaitForChild("Backpack")
+for _, name in { "SelfTestGun", "SelfTestSword" } do
+	local tool = Instance.new("Tool")
+	tool.Name = name
+	tool.RequiresHandle = false
+	tool.Parent = plr:WaitForChild("Backpack")
+	tools[name] = tool
+end
 task.wait(6)
-char:WaitForChild("Humanoid"):EquipTool(tool)
+char:WaitForChild("Humanoid"):EquipTool(tools.SelfTestSword)
 task.wait(1)
 
-print("[SelfTest] starting, don't touch the controls")
+print("[SelfTest] starting, takes about three minutes, don't touch the controls")
 local passed = 0
 for _, case in cases do
 	local ok, why = run(plr, case)
@@ -136,10 +244,10 @@ for _, case in cases do
 	end
 	task.wait(4)
 end
-if #tamper == 0 then
+if #session == 0 then
 	passed += 1
 	print("[SelfTest] PASS BanMe stays quiet on a normal client")
 else
-	warn("[SelfTest] FAIL BanMe flagged a normal client: " .. table.concat(tamper, ", "))
+	warn("[SelfTest] FAIL BanMe flagged a normal client: " .. table.concat(session, ", "))
 end
 print(string.format("[SelfTest] %d of %d passed", passed, #cases + 1))
