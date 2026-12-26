@@ -1,4 +1,4 @@
-# High Advanced Roblox AC
+# Bloodlines Roblox AC
 
 Server-side anti-cheat for Roblox, written in Luau. The server decides everything. The client half only sends where the player is aiming and answers one remote. It has no detection code in it, so there are no client checks to bypass, and deleting it just stops you shooting.
 
