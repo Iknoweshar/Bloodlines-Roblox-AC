@@ -119,7 +119,7 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 |---|---|
 | Double jumps | `airJumps = 1` in the config |
 | Sprinting set by the client | Move it to the server, or set `clientSpeed` to the top speed |
-| Doors that only open on the client | Tag the parts `AntiCheatIgnore` |
+| Doors that only open on the client | `AntiCheat.ignore(door)` on the server, again for every new copy. The `AntiCheatIgnore` tag works too, but cheaters can see tags |
 | Loose crates or rafts players stand on | `AntiCheat.own(object)`, or whoever is nearest controls them |
 | Seats you put players in from far away | `AntiCheat.allow(player, 1)` right before |
 | Tools with a `BodyVelocity` or `LinearVelocity` in them | Turn it off when it isn't being used, checks are looser while it's on |
@@ -149,6 +149,14 @@ Every detection's weight is in `Config.luau`. Setting one to 0 stops it from sco
 Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick. Lag, crashes and phones in the background stop both, so they don't count.
 
 It only catches scripts that block it. Anyone who lets it through isn't noticed by this.
+
+## What cheaters can see
+
+Dex and tools like it only show what Roblox sends to the player. From the anti-cheat, that's the client script and one folder of remotes. The checks, settings and scores never leave the server.
+
+The folder and the aim remote get random names in every server, so scripts can't look them up by name. `BanMe` and the traps keep their names because they're bait. This only slows people down, so nothing relies on it.
+
+Your own game works the same way. Players can read anything in `ReplicatedStorage`, `StarterGui` and `Workspace`, so keep admin lists, loot odds and keys in `ServerStorage` or `ServerScriptService`.
 
 ## Limits
 

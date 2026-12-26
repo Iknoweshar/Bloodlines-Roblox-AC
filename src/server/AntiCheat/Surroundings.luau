@@ -20,6 +20,7 @@ for i = 0, 7 do
 end
 
 local Surroundings = {}
+local ignored: { [Instance]: boolean } = {}
 
 local function flat(v: Vector3): Vector3
 	return Vector3.new(v.X, 0, v.Z)
@@ -213,9 +214,24 @@ function Surroundings.slope(s: Body, from: Vector3, to: Vector3): boolean
 	return true
 end
 
+function Surroundings.ignore(object: Instance)
+	local parts = object:GetDescendants()
+	table.insert(parts, object)
+	for _, part in parts do
+		if part:IsA("BasePart") and not ignored[part] then
+			ignored[part] = true
+			part.Destroying:Once(function()
+				ignored[part] = nil
+			end)
+		end
+	end
+end
+
 local function passable(s: Body, part: BasePart): boolean
 	local movedAt = s.moving[part]
-	return (movedAt ~= nil and os.clock() - movedAt < 2) or CollectionService:HasTag(part, Config.ignoreTag)
+	return (movedAt ~= nil and os.clock() - movedAt < 2)
+		or ignored[part] == true
+		or CollectionService:HasTag(part, Config.ignoreTag)
 end
 
 local function obstacle(s: Body, from: Vector3, to: Vector3): BasePart?

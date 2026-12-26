@@ -117,7 +117,8 @@ cases["remote flood"] = function()
 end
 
 cases["trap remote"] = function()
-	ReplicatedStorage.Net.GiveCurrency:FireServer(1000)
+	local bait = ReplicatedStorage:FindFirstChild("GiveCurrency", true) :: RemoteEvent
+	bait:FireServer(1000)
 end
 
 control.OnClientEvent:Connect(function(name)

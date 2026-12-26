@@ -3,10 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
-local net = ReplicatedStorage:WaitForChild("Net")
-
 local plr = Players.LocalPlayer
-local aim = net:WaitForChild("Aim") :: UnreliableRemoteEvent
 
 local pointer = {
 	[Enum.UserInputType.MouseMovement] = true,
@@ -17,14 +14,26 @@ local pointer = {
 	[Enum.UserInputType.Keyboard] = true,
 }
 
-local banMe = net:WaitForChild("BanMe") :: RemoteEvent
-banMe.OnClientEvent:Connect(function(token)
-	banMe:FireServer(token)
-end)
+local function remotes(): (RemoteEvent, UnreliableRemoteEvent)
+	while true do
+		for _, v in ReplicatedStorage:GetChildren() do
+			local banMe, aim = v:FindFirstChild("BanMe"), v:FindFirstChildOfClass("UnreliableRemoteEvent")
+			if banMe and aim then
+				return banMe :: RemoteEvent, aim
+			end
+		end
+		task.wait(0.1)
+	end
+end
 
-local notice = net:WaitForChild("Notice") :: RemoteEvent
-notice.OnClientEvent:Connect(function(text)
-	pcall(StarterGui.SetCore, StarterGui, "SendNotification", { Title = "Anti-cheat", Text = text, Duration = 6 })
+local banMe, aim = remotes()
+
+banMe.OnClientEvent:Connect(function(v)
+	if type(v) == "string" then
+		pcall(StarterGui.SetCore, StarterGui, "SendNotification", { Title = "Anti-cheat", Text = v, Duration = 6 })
+	else
+		banMe:FireServer(v)
+	end
 end)
 
 while true do

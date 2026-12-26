@@ -17,6 +17,7 @@ local Guard = require(script.Guard)
 local History = require(script.History)
 local Movement = require(script.Movement)
 local Net = require(script.Net)
+local Surroundings = require(script.Surroundings)
 local Types = require(script.Types)
 local World = require(script.World)
 
@@ -31,6 +32,7 @@ local AntiCheat = {
 	click = World.click,
 	flag = Flags.add,
 	guard = Guard.connect,
+	ignore = Surroundings.ignore,
 	machine = GameState.machine,
 	onFlag = Flags.listen,
 	prompt = World.prompt,

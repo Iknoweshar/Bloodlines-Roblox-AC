@@ -56,11 +56,11 @@ local function newCode(kind: string, plr: Player, label: string): string
 end
 
 function Punish.warn(plr: Player)
-	Net.notice:FireClient(plr, "Unusual activity detected. Keep it up and you'll be removed.")
+	Net.tell(plr, "Unusual activity detected. Keep it up and you'll be removed.")
 end
 
 function Punish.restrict(plr: Player)
-	Net.notice:FireClient(plr, "Some actions are paused for a moment.")
+	Net.tell(plr, "Some actions are paused for a moment.")
 end
 
 function Punish.kick(plr: Player, label: string)
