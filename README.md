@@ -24,7 +24,7 @@ Kick and ban messages only show a random code like `P@47`. The real reason goes 
 
 Bans also cover alt accounts, and on PC and Mac they block the device for a day. Turn that off with `banAlts` and `banDevice`. To lift a ban early, use `Players:UnbanAsync`, because unbanning from the Creator Hub leaves the device blocked.
 
-Three movement offences in 8 seconds also freezes the player for 2 seconds. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
+Three movement offences in 8 seconds also freezes the player for 2 seconds, and so does ignoring a pull back. Each freeze within a minute of the last one is twice as long, up to 15 seconds. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
 
 ## Setup
 
@@ -70,7 +70,7 @@ end)
 ## Prompts, clicks and touches
 
 ```lua
-AntiCheat.prompt(chest.Prompt, { cooldown = 1, when = round.is("match") }, function(player)
+AntiCheat.prompt(chest.Prompt, { cooldown = 1, sight = true, when = round.is("match") }, function(player)
 end)
 
 AntiCheat.click(button.ClickDetector, {}, function(player)
@@ -80,7 +80,7 @@ AntiCheat.touch(checkpoint, { range = 8 }, function(player)
 end)
 ```
 
-Exploiters can fire all three from anywhere. Roblox only checks the distance on a prompt's `Triggered`, and checks nothing at all on click detectors. Keep them on anchored parts, or they can be dragged over.
+Exploiters can fire all three from anywhere. Roblox only checks the distance on a prompt's `Triggered`, and checks nothing at all on click detectors. Keep them on anchored parts, or they can be dragged over. Add `sight = true` to refuse them through walls. It works on remotes with `near` too.
 
 A cheater can also just not touch things, so don't rely on `Touched` for kill bricks or finish lines. Check `AntiCheat.position(player)` instead.
 
@@ -99,7 +99,7 @@ AntiCheat.guard(shootRemote, { args = { Check.vector(), Check.direction }, rate 
 end)
 ```
 
-The name matches the Tool's name, and players can only hold one at a time. The client only says "I attacked", never who got hit or for how much. For guns, send the camera's position and the direction of the crosshair. First person, third person and firing from the muzzle all work.
+The name matches the Tool's name, and players can only hold one at a time. Swapping weapons blocks attacks for 0.3 seconds after a shot, which is `swapDelay` in the config, and `draw` makes a weapon slower to bring out. The client only says "I attacked", never who got hit or for how much. For guns, send the camera's position and the direction of the crosshair. First person, third person and firing from the muzzle all work.
 
 Tag NPCs with `AntiCheatTarget` so swords can hit them. Players on the same team can't hurt each other unless you change that with `setEnemy`. To catch auto-parry, save `os.clock()` on the server when an attack starts and call `AntiCheat.react(player, thatTime)` when it gets parried.
 
@@ -125,6 +125,7 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 | Tools with a `BodyVelocity` or `LinearVelocity` in them | Turn it off when it isn't being used, checks are looser while it's on |
 | Explosions that throw players | Parent them straight to `workspace` |
 | Vehicles over 250 studs a second | Raise `seatSpeed`, or set `maxSpeed` as an attribute on the seat |
+| Vehicles with no `VehicleSeat`, constraints or body movers | Set `maxSpeed` on the seat, or it counts as a loose chair and only goes walking speed |
 | Tap to shoot on phones | `tapToShoot = true` |
 | A camera over 140 studs from the player | Raise `cameraReach` |
 
@@ -150,6 +151,12 @@ Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So t
 
 It only catches scripts that block it. Anyone who lets it through isn't noticed by this.
 
+## Executors that hide their hooks
+
+Newer executors hook everything without leaving a trace and can answer `BanMe` or fake their aim data. So treat `BanMe` as a bonus. Everything that blocks a cheat runs on the server and only uses what the server saw happen.
+
+Aim data can be faked, but a shot has to really hit. The server measures how close each hit on a moving player was to dead centre. An aimbot stays within a third of a stud hit after hit, and people don't.
+
 ## What cheaters can see
 
 Dex and tools like it only show what Roblox sends to the player. From the anti-cheat, that's the client script and one folder of remotes. The checks, settings and scores never leave the server.
@@ -164,8 +171,9 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
 - Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
 - With Server Authority off, players own their movement. Going slightly over the speed limit, or gaining a few studs before being pulled back, is possible
+- An aimbot that misses on purpose or adds enough wobble can stay under the hit check
 - Vehicles only get speed, teleport and wall checks, so a flying car isn't caught
-- Someone whose connection freezes for a second or more will sometimes get pulled back to where they were
+- Someone whose connection keeps freezing for a second or more will sometimes get pulled back to where they were
 - DragDetectors aren't covered
 - Anything you don't put through the functions above isn't protected
 - It was tuned in a simulator, so start your own game on `log` and check the output before punishing anyone

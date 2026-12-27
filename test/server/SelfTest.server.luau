@@ -57,6 +57,7 @@ end
 
 local lift = part("Lift", Vector3.new(14, 1, 14), workspace)
 local seat = part("Chair", Vector3.new(2, 1, 2), workspace, "Seat")
+local stool = part("Stool", Vector3.new(2, 1, 2), workspace, "Seat")
 
 local dummy = Instance.new("Model")
 dummy.Name = "Dummy"
@@ -111,6 +112,18 @@ local function sitDown(_, _, root, hum)
 	seat.CFrame = AWAY
 end
 
+local function sitLoose(plr, _, root, hum)
+	stool.CFrame = root.CFrame * CFrame.new(0, -2, -5)
+	stool.Anchored = false
+	stool:Sit(hum)
+	stool:SetNetworkOwner(plr)
+	task.wait(6)
+	hum.Sit = false
+	task.wait(0.5)
+	stool.Anchored = true
+	stool.CFrame = AWAY
+end
+
 local function respawn(plr)
 	plr:LoadCharacterAsync()
 end
@@ -128,12 +141,16 @@ local cases = {
 	{ name = "noclip", flag = "noclip", wall = 4 },
 	{ name = "walking through a wall", flag = "noclip", wall = 4 },
 	{ name = "spin", flag = "spin" },
+	{ name = "shaking", flag = "speed" },
+	{ name = "flying a loose chair", flag = "vehicle", server = sitLoose },
 
 	{ name = "hit in range", damage = true, ahead = 5 },
 	{ name = "hit from far away", damage = false, ahead = 40 },
 	{ name = "teleport, hit, teleport back", damage = false, ahead = 40 },
 	{ name = "shooting", damage = true, side = 20, tool = "SelfTestGun" },
 	{ name = "shooting through a wall", damage = false, side = 20, wall = 4, tool = "SelfTestGun" },
+
+	{ name = "shooting past the range", damage = false, side = 320, tool = "SelfTestGun" },
 
 	{ name = "bad arguments", flag = "badargs" },
 	{ name = "remote from too far away", flag = "reach" },
@@ -232,7 +249,7 @@ task.wait(6)
 char:WaitForChild("Humanoid"):EquipTool(tools.SelfTestSword)
 task.wait(1)
 
-print("[SelfTest] starting, takes about three minutes, don't touch the controls")
+print("[SelfTest] starting, takes about four minutes, don't touch the controls")
 local passed = 0
 for _, case in cases do
 	local ok, why = run(plr, case)

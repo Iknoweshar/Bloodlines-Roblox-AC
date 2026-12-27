@@ -4,6 +4,7 @@ local Forces = require(script.Parent.Forces)
 local SPARE = 3
 local PIECES = 400
 local KEEP = 1
+local LOW = 14
 
 local Loose = {}
 local known: { [BasePart]: { at: number, held: boolean } } = setmetatable({}, { __mode = "k" }) :: any
@@ -24,13 +25,27 @@ local function pieces(part: BasePart): { BasePart }
 	return all
 end
 
-local function driven(part: BasePart): boolean
+local function seats(part: BasePart): (BasePart?, boolean)
+	local wheel: BasePart? = nil
 	for _, v in pieces(part) do
-		if v:IsA("VehicleSeat") or (v:IsA("Seat") and v.Occupant) then
-			return true
+		if v:IsA("VehicleSeat") or v:IsA("Seat") then
+			if v.Occupant then
+				return v, true
+			elseif v:IsA("VehicleSeat") then
+				wheel = v
+			end
 		end
 	end
-	return false
+	return wheel, false
+end
+
+function Loose.low(part: BasePart): boolean
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = pieces(part) :: { any }
+	params.RespectCanCollide = true
+	local hit = workspace:Raycast(part.Position, Vector3.new(0, -LOW, 0), params)
+	return hit ~= nil and (hit.Instance == workspace.Terrain or hit.Instance:IsGrounded())
 end
 
 local function standing(part: BasePart): boolean
@@ -119,7 +134,48 @@ local function held(part: BasePart): boolean
 end
 
 function Loose.solid(part: BasePart): boolean
-	return Loose.mover(part) == nil or driven(part) or standing(part) or held(part)
+	if Loose.mover(part) == nil then
+		return true
+	end
+	local seat, driven = seats(part)
+	if driven then
+		return true
+	elseif seat then
+		return Loose.low(seat)
+	end
+	return standing(part) or held(part)
+end
+
+function Loose.vehicle(seat: BasePart): boolean
+	if seat:IsA("VehicleSeat") then
+		return true
+	end
+	for _, part in pieces(seat) do
+		if part:IsA("VehicleSeat") then
+			return true
+		elseif Crowd.of(part) then
+			continue
+		end
+		for _, v in part:GetChildren() do
+			if Forces.lifts(v) then
+				return true
+			end
+		end
+		for _, joint in part:GetJoints() do
+			if joint:IsA("Constraint") then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function Loose.pushed(part: BasePart, plr: Player): boolean
+	if Loose.mover(part) ~= plr then
+		return false
+	end
+	local seat, driven = seats(part)
+	return not driven and (seat ~= nil or not held(part))
 end
 
 return Loose

@@ -66,6 +66,7 @@ export type Body = {
 	signalAt: number,
 	stall: number,
 	stallAt: number,
+	lag: number,
 
 	t: number,
 	ping: number,
@@ -73,8 +74,11 @@ export type Body = {
 	hold: number,
 	trustAt: number,
 	goal: CFrame?,
+	goalAt: number,
 	tries: number,
 	frozen: number,
+	frozenAt: number,
+	freezes: number,
 	marks: { number },
 	flagged: number,
 
@@ -97,6 +101,7 @@ export type Body = {
 	stuckY: number?,
 
 	seat: Instance?,
+	satAt: number,
 	ride: Ride?,
 	carry: number,
 	carryAt: number,
@@ -129,6 +134,7 @@ export type GuardOptions = {
 	when: ((Player) -> boolean)?,
 	near: ((Player, ...any) -> any)?,
 	range: number?,
+	sight: boolean?,
 	pattern: boolean?,
 	always: boolean?,
 	strict: boolean?,

@@ -28,7 +28,9 @@ function Check.cframe(max: number?)
 				return false
 			end
 		end
-		return true
+		return math.abs(v.RightVector.Magnitude - 1) < 0.01
+			and math.abs(v.UpVector.Magnitude - 1) < 0.01
+			and math.abs(v.RightVector:Dot(v.UpVector)) < 0.01
 	end
 end
 

@@ -171,7 +171,10 @@ end
 
 function Surroundings.water(pos: Vector3): boolean
 	local region = Region3.new(pos - WATER, pos + WATER):ExpandToGrid(4)
-	local mats = workspace.Terrain:ReadVoxels(region, 4)
+	local ok, mats = pcall(workspace.Terrain.ReadVoxels, workspace.Terrain, region, 4)
+	if not ok then
+		return false
+	end
 	for _, layer in mats do
 		if type(layer) == "table" then
 			for _, row in layer do
@@ -236,7 +239,7 @@ end
 
 local function obstacle(s: Body, from: Vector3, to: Vector3): BasePart?
 	local params = s.ray
-	for _ = 1, 10 do
+	for _ = 1, 30 do
 		local hit = workspace:Raycast(from, to - from, params)
 		if not hit then
 			return nil
@@ -307,12 +310,30 @@ function Surroundings.blocked(s: Body, from: Vector3, to: Vector3): BasePart?
 	return if wall and not avoidable(s, from, to) then wall else nil
 end
 
+local function detour(s: Body, pos: Vector3, samples: { Types.Sample }): Vector3?
+	local best, far = 4, nil
+	local move = pos - s.clear
+	for _, p in samples do
+		local to = p.pos - s.clear
+		local part = if move.Magnitude > 0.1 then math.clamp(to:Dot(move) / move:Dot(move), 0, 1) else 0
+		local off = (to - move * part).Magnitude
+		if off > best then
+			best, far = off, p.pos
+		end
+	end
+	return far
+end
+
 function Surroundings.crossed(s: Body, pos: Vector3): BasePart?
+	local samples = Trail.since(s, s.clearAt)
 	if not obstacle(s, s.clear, pos) then
-		return nil
+		local far = detour(s, pos, samples)
+		if not far or not obstacle(s, s.clear, far) then
+			return nil
+		end
 	end
 	local from = s.clear
-	for _, sample in Trail.since(s, s.clearAt) do
+	for _, sample in samples do
 		local wall = Surroundings.blocked(s, from, sample.pos)
 		if wall then
 			return wall

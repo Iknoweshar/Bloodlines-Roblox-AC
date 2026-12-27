@@ -8,7 +8,15 @@ local Guard = require(script.Parent.Guard)
 local Net = require(script.Parent.Net)
 local Types = require(script.Parent.Types)
 
-type Ask = { token: number, sent: { [number]: boolean }, at: number, waiting: boolean, next: number, missed: number }
+type Ask = {
+	token: number,
+	sent: { [number]: boolean },
+	at: number,
+	alive: number,
+	waiting: boolean,
+	next: number,
+	missed: number,
+}
 
 local BanMe = {}
 local asks: { [Player]: Ask } = {}
@@ -30,7 +38,15 @@ end
 function BanMe.step(plr: Player, s: Types.Body, now: number)
 	local a = asks[plr]
 	if not a then
-		a = { token = 0, sent = {}, at = now, waiting = false, next = now + rng:NextNumber(5, 15), missed = 0 }
+		a = {
+			token = 0,
+			sent = {},
+			at = now,
+			alive = 0,
+			waiting = false,
+			next = now + rng:NextNumber(5, 15),
+			missed = 0,
+		}
 		asks[plr] = a
 	end
 
@@ -39,11 +55,14 @@ function BanMe.step(plr: Player, s: Types.Body, now: number)
 		if waited < Config.banMeTimeout then
 			return
 		end
-		if s.born > a.at or Aim.steady(plr, now) < Config.banMeTimeout - 2 then
-			if waited > Config.banMeTimeout * 4 then
+		local heard = Aim.alive(plr) - a.alive
+		if heard < Config.banMeTimeout - 2 then
+			if waited < Config.banMeTimeout * 4 then
+				return
+			elseif heard < 3 then
 				a.waiting = false
+				return
 			end
-			return
 		end
 		a.waiting = false
 		a.missed += 1
@@ -55,6 +74,7 @@ function BanMe.step(plr: Player, s: Types.Body, now: number)
 		a.token = rng:NextInteger(1, 2 ^ 31 - 1)
 		a.sent[a.token] = true
 		a.at = now
+		a.alive = Aim.alive(plr)
 		a.waiting = true
 		a.next = now + rng:NextNumber(Config.banMeEvery * 0.6, Config.banMeEvery * 1.4)
 		Net.banMe:FireClient(plr, a.token)

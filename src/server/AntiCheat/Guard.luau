@@ -105,6 +105,55 @@ function Guard.distance(plr: Player, place: any): (number, boolean)
 	return if pos then math.min(dist, gap(place, pos)) else dist, pos ~= nil
 end
 
+local function middle(place: any): (Vector3?, Instance?)
+	local kind = typeof(place)
+	if kind == "Vector3" then
+		return place, nil
+	elseif kind == "CFrame" then
+		return place.Position, nil
+	elseif kind ~= "Instance" then
+		return nil, nil
+	elseif place:IsA("BasePart") then
+		return place.Position, place
+	elseif place:IsA("Attachment") then
+		return place.WorldPosition, place.Parent
+	elseif place:IsA("Model") then
+		return place:GetPivot().Position, place
+	end
+	return nil, nil
+end
+
+function Guard.sees(plr: Player, place: any): boolean
+	local pos, last = Guard.position(plr)
+	local to, object = middle(place)
+	if not last or not to then
+		return false
+	end
+	local skip: { Instance } = {}
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			table.insert(skip, other.Character)
+		end
+	end
+	local whole = object and (object:FindFirstAncestorWhichIsA("Model") or object)
+	if whole and whole ~= workspace then
+		table.insert(skip, whole)
+	elseif object then
+		table.insert(skip, object)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = skip
+	params.RespectCanCollide = true
+	for _, up in { 0, 1.5, 4 } do
+		local from = (pos or last) + Vector3.new(0, up, 0)
+		if not workspace:Raycast(from, to - from, params) then
+			return true
+		end
+	end
+	return false
+end
+
 function Guard.refuse(plr: Player, reason: string, info: string)
 	local list = mine(refusals, plr)
 	local times = list[info] or {}
@@ -157,6 +206,9 @@ function Guard.permit(plr: Player, key: any, name: string, opts: Options, place:
 			if sure then
 				Guard.refuse(plr, "reach", name .. " from too far")
 			end
+			return false
+		end
+		if opts.sight and not Guard.sees(plr, place) then
 			return false
 		end
 	end

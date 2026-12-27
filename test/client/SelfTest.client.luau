@@ -71,6 +71,28 @@ cases["spin"] = function(root)
 	root.AssemblyAngularVelocity = Vector3.zero
 end
 
+cases["shaking"] = function(root)
+	local home, side = root.CFrame, 1
+	each(4, function()
+		side = -side
+		root.CFrame = home + Vector3.new(0, 0, 6 * side)
+	end)
+	root.CFrame = home
+end
+
+cases["flying a loose chair"] = function(root, hum)
+	local stop = os.clock() + 3
+	while not hum.SeatPart and os.clock() < stop do
+		task.wait()
+	end
+	local at = root.CFrame
+	each(4, function(dt)
+		at += Vector3.new(0, 30 * dt, 60 * dt)
+		root.CFrame = at
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
 cases["hit in range"] = function()
 	swing:FireServer()
 end
@@ -95,6 +117,11 @@ local function fire()
 	local from = workspace.CurrentCamera.CFrame.Position
 	local at = workspace:WaitForChild("Dummy"):GetPivot().Position
 	shoot:FireServer(from, (at - from).Unit)
+end
+cases["shooting past the range"] = function(root)
+	local at = workspace:WaitForChild("Dummy"):GetPivot().Position
+	local dir = (at - root.Position).Unit
+	shoot:FireServer(root.Position + dir * 130, dir)
 end
 cases["shooting"] = fire
 cases["shooting through a wall"] = fire

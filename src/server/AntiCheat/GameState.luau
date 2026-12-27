@@ -71,6 +71,10 @@ function GameState.watch(plr: Player, value: any, perMinute: number)
 		room = math.min(perMinute, room + (now - t) * perMinute / 60)
 		t = now
 		local gain = new - last
+		if gain ~= gain then
+			Flags.add(plr, "stat", value.Name .. " isn't a number")
+			return
+		end
 		last = new
 		if gain <= 0 then
 			return

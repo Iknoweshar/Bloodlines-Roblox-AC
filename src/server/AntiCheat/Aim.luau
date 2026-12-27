@@ -17,6 +17,7 @@ type Aimer = {
 	last: number,
 	seen: number,
 	since: number,
+	alive: number,
 	calls: number,
 	countedAt: number,
 	focus: Focus?,
@@ -24,6 +25,7 @@ type Aimer = {
 	shots: { Shot },
 	fired: number,
 	blind: number,
+	thin: number,
 	hits: number,
 	wrong: number,
 	total: number,
@@ -31,6 +33,7 @@ type Aimer = {
 	heads: number,
 	flicks: number,
 	perfect: number,
+	exact: { at: number, dist: number, body: { { number } }, head: { { number } } },
 	flickAt: number,
 	snap: { t: number, from: Vector3, clean: boolean }?,
 	snaps: number,
@@ -41,6 +44,8 @@ type Aimer = {
 local LOOKS = 24
 local HEAD = Vector3.new(0, 1.5, 0)
 local TOP = 0.6
+local LEAN = 4
+local STEP = 0.025
 
 local Aim = {}
 
@@ -74,6 +79,7 @@ local function aimerFor(plr: Player): Aimer
 			last = 0,
 			seen = 0,
 			since = 0,
+			alive = 0,
 			calls = 0,
 			countedAt = 0,
 			focus = nil,
@@ -82,6 +88,7 @@ local function aimerFor(plr: Player): Aimer
 			shots = {},
 			fired = -math.huge,
 			blind = 0,
+			thin = 0,
 			hits = 0,
 			wrong = 0,
 			total = 0,
@@ -89,6 +96,7 @@ local function aimerFor(plr: Player): Aimer
 			heads = 0,
 			flicks = 0,
 			perfect = 0,
+			exact = { at = 0, dist = 0, body = {}, head = {} },
 			flickAt = -math.huge,
 			snaps = 0,
 			clean = 0,
@@ -313,7 +321,7 @@ local function snapped(plr: Player, a: Aimer, look: Look, before: Look)
 		end
 	end
 
-	if look.t - before.t > 0.2 or angle(look.dir, before.dir) < Config.snapTurn then
+	if look.t - before.t > 0.3 or angle(look.dir, before.dir) < Config.snapTurn then
 		return
 	end
 	a.flickAt = look.t
@@ -409,6 +417,7 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 	if now - a.seen > 1 then
 		a.since = now
 	end
+	a.alive += math.min(now - a.seen, 0.25)
 	a.seen = now
 	heard = true
 	if not finite(from) or not finite(dir) or math.abs(dir.Magnitude - 1) > 0.01 then
@@ -482,6 +491,59 @@ local function score(plr: Player, a: Aimer, victim: Body?, head: boolean)
 	end
 end
 
+local function tightest(shots: { { number } }): number
+	local keep, best = math.ceil(#shots * 2 / 3), math.huge
+	for lag = 1, #shots[1] do
+		local offs = {}
+		for _, shot in shots do
+			table.insert(offs, shot[lag])
+		end
+		table.sort(offs)
+		local sum = 0
+		for i = 1, keep do
+			sum += offs[i]
+		end
+		best = math.min(best, sum / keep)
+	end
+	return best
+end
+
+local function exact(plr: Player, a: Aimer, body: Body, from: Vector3, dir: Vector3, now: number)
+	local at, before = Movement.at(body, now - 0.1), Movement.at(body, now - 0.4)
+	if not at or not before then
+		return
+	end
+	local move, dist = at - before, (at - from).Magnitude
+	if Vector3.new(move.X, 0, move.Z).Magnitude < Config.trueSpeed * 0.3 or dist < Config.trueDistance then
+		return
+	end
+
+	local e = a.exact
+	if now - e.at < Config.trueEvery then
+		return
+	end
+	e.at = now
+	local chests, heads = {}, {}
+	for i = 0, TOP / STEP do
+		local pos = Movement.at(body, now - i * STEP) or at
+		table.insert(chests, offRay(pos, from, dir))
+		table.insert(heads, offRay(pos + HEAD, from, dir))
+	end
+	table.insert(e.body, chests)
+	table.insert(e.head, heads)
+	e.dist += dist
+	if #e.body < Config.trueHits then
+		return
+	end
+	local off = math.min(tightest(e.body), tightest(e.head))
+	local far = e.dist / #e.body
+	a.exact = { at = now, dist = 0, body = {}, head = {} }
+	local close = off <= Config.trueStuds and math.deg(math.atan2(off, far)) <= Config.trueDegrees
+	if close and mark(a, "exact", now, 2, 300) then
+		Flags.add(plr, "truehits", string.format("%.2f studs off dead centre at %.0f studs", off, far))
+	end
+end
+
 local function humanoid(part: Instance): Model?
 	local _, model = Crowd.humanoid(part)
 	return model
@@ -495,7 +557,25 @@ local function trace(from: Vector3, to: Vector3, params: RaycastParams): Raycast
 		end
 		params:AddToFilter(hit.Instance)
 	end
-	return nil
+	params.RespectCanCollide = true
+	return workspace:Raycast(from, to - from, params)
+end
+
+local function thin(plr: Player, a: Aimer, now: number)
+	if now - a.since < 2 then
+		return
+	end
+	local n = 0
+	for _, look in a.looks do
+		if now - look.t < 2 then
+			n += 1
+		end
+	end
+	a.thin = if n < Config.thinLooks then a.thin + 1 else math.max(0, a.thin - 0.5)
+	if a.thin >= Config.thinShots then
+		a.thin = 0
+		Flags.add(plr, "blind", "sending too little aim data")
+	end
 end
 
 function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: number?, spread: number? }?): Result?
@@ -524,6 +604,7 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 		return nil
 	end
 	a.blind = math.max(0, a.blind - 0.2)
+	thin(plr, a, now)
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -561,16 +642,25 @@ function Aim.shoot(plr: Player, from: Vector3, dir: Vector3, opts: { range: numb
 
 	local pos = from + dir * limit
 	local model = if hit and not victim then humanoid(hit.Instance) else nil
-	if camera then
-		local block = trace(eye, pos, params)
-		if block and (victim or humanoid(block.Instance) ~= model) then
-			victim, model, pos = nil, nil, block.Position
-		end
+	local function blocked(start: Vector3): RaycastResult?
+		local block = trace(start, pos, params)
+		return if block and (victim or humanoid(block.Instance) ~= model) then block else nil
+	end
+	local block = blocked(eye)
+	if block and not camera then
+		local lean = from - eye
+		block = blocked(if lean.Magnitude > LEAN then eye + lean.Unit * LEAN else from)
+	end
+	if block then
+		victim, model, pos = nil, nil, block.Position
+	elseif (pos - eye).Magnitude > range + Config.muzzleReach then
+		victim, model = nil, nil
 	end
 
 	a.fired = now
 	score(plr, a, victim, head)
 	if victim then
+		exact(plr, a, victim, from, dir, now)
 		local spread = if opts and opts.spread then math.tan(math.rad(opts.spread)) else 0
 		table.insert(a.shots, {
 			t = now,
@@ -592,6 +682,11 @@ end
 function Aim.lastSeen(plr: Player): number
 	local a = aimers[plr]
 	return if a then a.seen else 0
+end
+
+function Aim.alive(plr: Player): number
+	local a = aimers[plr]
+	return if a then a.alive else 0
 end
 
 function Aim.steady(plr: Player, now: number): number

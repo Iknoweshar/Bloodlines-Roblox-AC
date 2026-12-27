@@ -34,6 +34,7 @@ local HEAD = Vector3.new(0, 1.5, 0)
 local Combat = {}
 local bodies: { [Player]: Body } = {}
 local weapons: { [string]: Weapon } = {}
+local used: { [Player]: { name: string, at: number } } = {}
 local states: { [Player]: { [string]: State } } = {}
 
 local function stateFor(plr: Player, name: string): State
@@ -108,7 +109,7 @@ local function holding(plr: Player, tool: any): Body?
 	if not s or s.hum.Health <= 0 or Flags.restricted(plr) then
 		return nil
 	end
-	if typeof(tool) ~= "Instance" or not tool:IsA("Tool") or tool.Parent ~= s.char then
+	if typeof(tool) ~= "Instance" or not tool:IsA("Tool") or tool.Parent ~= s.char or s.tools > 1 then
 		return nil
 	end
 	return s
@@ -176,12 +177,18 @@ function Combat.attack(plr: Player, tool: Tool, from: Vector3?, dir: Vector3?): 
 		return {}
 	end
 
+	local other = used[plr]
+	if other and other.name ~= tool.Name and now - other.at < Config.swapDelay then
+		return {}
+	end
+
 	local st = stateFor(plr, tool.Name)
 	reloaded(st, w, s.equipped[tool] or 0, now)
 	local left = st.ammo or w.ammo or 1
 	if st.reload or left <= 0 or not cooled(plr, st, tool.Name, w.cooldown, now, w.strict) then
 		return {}
 	end
+	used[plr] = { name = tool.Name, at = now }
 	if w.ammo then
 		st.ammo = left - 1
 	end
@@ -292,6 +299,7 @@ end
 
 Players.PlayerRemoving:Connect(function(plr)
 	states[plr] = nil
+	used[plr] = nil
 end)
 
 return Combat

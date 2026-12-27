@@ -11,14 +11,15 @@ local KEEP = 1.5
 
 local Ride = {}
 
-local function measure(r: Ride, pos: Vector3, now: number)
+local function measure(s: Body, r: Ride, pos: Vector3, now: number)
 	local dt = now - r.t
 	if dt <= 0 then
 		return
 	end
 	local cf = r.part.CFrame
 	local moved = (cf * r.cf:PointToObjectSpace(pos) - pos) / dt
-	r.moved = if moved.Magnitude < Config.seatSpeed then moved else Vector3.zero
+	local limit = if Loose.pushed(r.part, s.plr) then Config.looseSpeed else Config.seatSpeed
+	r.moved = if moved.Magnitude < limit then moved else Vector3.zero
 	r.v = r.moved
 	r.cf = cf
 	r.t = now
@@ -67,7 +68,7 @@ function Ride.step(s: Body, part: BasePart?, pos: Vector3, now: number): boolean
 		end
 	end
 	if r then
-		measure(r, pos, now)
+		measure(s, r, pos, now)
 		local near = Ride.near(s, { t = now, pos = pos })
 		if near or part == r.part then
 			Ride.carry(s, Vector3.new(r.v.X, 0, r.v.Z).Magnitude, now)
@@ -105,7 +106,7 @@ function Ride.find(s: Body, pos: Vector3, now: number): boolean
 		return false
 	end
 	local ride = { part = best.part, cf = best.cf, t = since, moved = Vector3.zero, v = Vector3.zero }
-	measure(ride, pos, now)
+	measure(s, ride, pos, now)
 	ride.cf = best.cf
 	ride.t = since
 	s.ride = ride
