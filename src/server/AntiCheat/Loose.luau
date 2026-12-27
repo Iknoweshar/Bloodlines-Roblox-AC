@@ -39,13 +39,37 @@ local function seats(part: BasePart): (BasePart?, boolean)
 	return wheel, false
 end
 
-function Loose.low(part: BasePart): boolean
+local function afloat(part: BasePart, reach: number): boolean
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { workspace.Terrain }
+	params.IgnoreWater = false
+	return workspace:Raycast(part.Position, Vector3.new(0, -reach, 0), params) ~= nil
+end
+
+function Loose.depth(seat: BasePart): number
+	local lowest = seat.Position.Y
+	for _, part in pieces(seat) do
+		if not Crowd.of(part) then
+			local up, size = part.CFrame:VectorToObjectSpace(Vector3.yAxis), part.Size
+			local half = (math.abs(up.X) * size.X + math.abs(up.Y) * size.Y + math.abs(up.Z) * size.Z) / 2
+			lowest = math.min(lowest, part.Position.Y - half)
+		end
+	end
+	return seat.Position.Y - lowest
+end
+
+function Loose.low(part: BasePart, reach: number, plr: Player?): boolean
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = pieces(part) :: { any }
 	params.RespectCanCollide = true
-	local hit = workspace:Raycast(part.Position, Vector3.new(0, -LOW, 0), params)
-	return hit ~= nil and (hit.Instance == workspace.Terrain or hit.Instance:IsGrounded())
+	local hit = workspace:Raycast(part.Position, Vector3.new(0, -reach, 0), params)
+	if not hit then
+		return afloat(part, reach)
+	end
+	local mover = Loose.mover(hit.Instance)
+	return mover == nil or (plr ~= nil and mover ~= plr)
 end
 
 local function standing(part: BasePart): boolean
@@ -141,9 +165,25 @@ function Loose.solid(part: BasePart): boolean
 	if driven then
 		return true
 	elseif seat then
-		return Loose.low(seat)
+		return Loose.low(seat, LOW)
 	end
 	return standing(part) or held(part)
+end
+
+function Loose.flies(seat: BasePart): boolean
+	if seat:GetAttribute("flies") then
+		return true
+	end
+	for _, part in pieces(seat) do
+		if not Crowd.of(part) then
+			for _, v in part:GetChildren() do
+				if Forces.lifts(v) then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 function Loose.vehicle(seat: BasePart): boolean

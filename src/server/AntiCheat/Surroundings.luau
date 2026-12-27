@@ -13,6 +13,7 @@ local FOOT = Vector3.new(2.4, 1, 2.4)
 local REACH = Vector3.new(5, 6, 5)
 local WATER = Vector3.new(2, 2, 2)
 local SLACK = 2
+local SIDES = { 0.45, 0.65, 0.85 }
 
 local sides: { Vector3 } = {}
 for i = 0, 7 do
@@ -310,6 +311,63 @@ function Surroundings.blocked(s: Body, from: Vector3, to: Vector3): BasePart?
 	return if wall and not avoidable(s, from, to) then wall else nil
 end
 
+local function squeezed(s: Body, from: Vector3, to: Vector3): BasePart?
+	local move = flat(to - from)
+	if move.Magnitude < 0.05 then
+		return nil
+	end
+	local side = Vector3.new(-move.Z, 0, move.X).Unit
+	local function beside(way: number): BasePart?
+		for _, wide in SIDES do
+			local wall = obstacle(s, from + side * wide * way, to + side * wide * way)
+			if wall then
+				return wall
+			end
+		end
+		return nil
+	end
+	local wall = beside(1)
+	return if wall and beside(-1) then wall else nil
+end
+
+function Surroundings.chasm(s: Body, from: Vector3, to: Vector3): number
+	local move = flat(to - from)
+	local steps = math.clamp(math.ceil(move.Magnitude / 3), 1, 40)
+	local side = Vector3.new(-move.Z, 0, move.X).Unit
+	local high = math.max(from.Y, to.Y) + 4
+	local down = DOWN * (high - math.min(from.Y, to.Y) + Surroundings.height(s) + 10)
+	local run, most = 0, 0
+	for i = 1, steps - 1 do
+		local spot, found = from:Lerp(to, i / steps), false
+		local at = Vector3.new(spot.X, high, spot.Z)
+		for _, wide in { 0, 6, -6, 12, -12 } do
+			if workspace:Raycast(at + side * wide, down, s.ray) then
+				found = true
+				break
+			end
+		end
+		run = if found then 0 else run + move.Magnitude / steps
+		most = math.max(most, run)
+	end
+	return most
+end
+
+function Surroundings.reaches(s: Body, from: Vector3, to: Vector3, seat: Instance): boolean
+	local params = without(s, false)
+	params:AddToFilter(seat:FindFirstAncestorWhichIsA("Model") or seat)
+	local function open(a: Vector3, b: Vector3): boolean
+		local hit = workspace:Raycast(a, b - a, params)
+		return hit == nil or not hit.Instance:IsGrounded() or passable(s, hit.Instance)
+	end
+	for _, y in { 0, 4, 8 } do
+		local up = Vector3.new(0, y, 0)
+		if open(from, from + up) and open(from + up, to + up) and open(to + up, to) then
+			return true
+		end
+	end
+	return false
+end
+
 local function detour(s: Body, pos: Vector3, samples: { Types.Sample }): Vector3?
 	local best, far = 4, nil
 	local move = pos - s.clear
@@ -328,19 +386,19 @@ function Surroundings.crossed(s: Body, pos: Vector3): BasePart?
 	local samples = Trail.since(s, s.clearAt)
 	if not obstacle(s, s.clear, pos) then
 		local far = detour(s, pos, samples)
-		if not far or not obstacle(s, s.clear, far) then
+		if (not far or not obstacle(s, s.clear, far)) and not squeezed(s, s.clear, pos) then
 			return nil
 		end
 	end
 	local from = s.clear
 	for _, sample in samples do
-		local wall = Surroundings.blocked(s, from, sample.pos)
+		local wall = Surroundings.blocked(s, from, sample.pos) or squeezed(s, from, sample.pos)
 		if wall then
 			return wall
 		end
 		from = sample.pos
 	end
-	return Surroundings.blocked(s, from, pos)
+	return Surroundings.blocked(s, from, pos) or squeezed(s, from, pos)
 end
 
 function Surroundings.survey(s: Body, pos: Vector3, now: number): { { part: BasePart, cf: CFrame } }

@@ -282,7 +282,7 @@ function AntiCheat.start()
 
 	workspace.ChildAdded:Connect(function(v)
 		if v:IsA("Explosion") then
-			Forces.blast(bodies, v, os.clock())
+			Movement.blast(bodies, v, os.clock())
 		end
 	end)
 	RunService.PostSimulation:Connect(function(dt)

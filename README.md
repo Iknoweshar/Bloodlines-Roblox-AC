@@ -24,7 +24,7 @@ Kick and ban messages only show a random code like `P@47`. The real reason goes 
 
 Bans also cover alt accounts, and on PC and Mac they block the device for a day. Turn that off with `banAlts` and `banDevice`. To lift a ban early, use `Players:UnbanAsync`, because unbanning from the Creator Hub leaves the device blocked.
 
-Three movement offences in 8 seconds also freezes the player for 2 seconds, and so does ignoring a pull back. Each freeze within a minute of the last one is twice as long, up to 15 seconds. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
+Three movement offences in 20 seconds also freezes the player for 2 seconds, and so does ignoring a pull back. Each freeze within a minute of the last one is twice as long, up to 15 seconds, and takes one offence less to set off. If half the server gets flagged for movement at once, those punishments pause for a few seconds, since that's a server problem and not ten cheaters.
 
 ## Setup
 
@@ -115,6 +115,16 @@ Moving a character from a server script with `PivotTo` works too, but `AntiCheat
 
 Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client counts as cheating. Use `boost` for dashes and launches, since it only allows what you give it. `allow(player, seconds)` turns the checks off completely, so avoid it.
 
+What gets checked, all from positions the server saw:
+
+- **Speed** in short bursts and over the long run, so tweening slightly too fast adds up and gets caught
+- **Height** against how high they can jump and how long they've been off the ground
+- **Gravity**. Anyone in the air has to be falling. Hovering, gliding and bouncing on nothing all fail this
+- **Gaps**. Nobody can cross more empty space than they can jump, however bad their connection is
+- **Walls**, including squeezing through bars, going through floors and sitting on a seat behind a wall
+- **Drops**. Falling faster than gravity allows is a teleport
+- **Vehicles** can't fly without something lifting them, or jump ahead faster than they were driving
+
 | If your game has | Do this |
 |---|---|
 | Double jumps | `airJumps = 1` in the config |
@@ -125,6 +135,8 @@ Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client 
 | Tools with a `BodyVelocity` or `LinearVelocity` in them | Turn it off when it isn't being used, checks are looser while it's on |
 | Explosions that throw players | Parent them straight to `workspace` |
 | Vehicles over 250 studs a second | Raise `seatSpeed`, or set `maxSpeed` as an attribute on the seat |
+| Planes, helicopters and boats with no body mover, or boats on water made of parts | Set a `flies` attribute to true on the seat, or it gets pulled down once it's 16 studs above the ground |
+| Gliders or slow falling done on the client | Use `boost`, or a `BodyForce` the server made |
 | Vehicles with no `VehicleSeat`, constraints or body movers | Set `maxSpeed` on the seat, or it counts as a loose chair and only goes walking speed |
 | Tap to shoot on phones | `tapToShoot = true` |
 | A camera over 140 studs from the player | Raise `cameraReach` |
@@ -170,9 +182,9 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - Nothing in Luau stops an executor from injecting, and current ones hide their hooks from scripts. That's why nothing here looks for hooks
 - A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
 - Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
-- With Server Authority off, players own their movement. Going slightly over the speed limit, or gaining a few studs before being pulled back, is possible
+- With Server Authority off, players own their movement. Going up to about 6% over the speed limit, or gaining a few studs before being pulled back, is possible
 - An aimbot that misses on purpose or adds enough wobble can stay under the hit check
-- Vehicles only get speed, teleport and wall checks, so a flying car isn't caught
+- Vehicles are checked more loosely than players. A car can hover up to 16 studs off the ground, and up to 250 studs a second is allowed unless you set `maxSpeed` on the seat
 - Someone whose connection keeps freezing for a second or more will sometimes get pulled back to where they were
 - DragDetectors aren't covered
 - Anything you don't put through the functions above isn't protected

@@ -6,9 +6,9 @@
 rojo build test.project.json -o SelfTest.rbxlx
 ```
 
-Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about four minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
+Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about five minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
 
-It covers speed, teleport, fly, noclip, spin, shaking, flying chairs, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning and teleports from the server aren't flagged, and that a flying player actually gets pulled back down.
+It covers speed, slow tweens, teleport, fly, low hovering, gaps, instant drops, noclip, spin, shaking, flying chairs, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning and teleports from the server aren't flagged, and that a flying player actually gets pulled back down.
 
 If `teleport`, `noclip` and `faster walkspeed` fail together, set `serverMoves = false` in `Config.luau` and use `AntiCheat.teleport` for every teleport your game does.
 
@@ -20,6 +20,8 @@ Set `mode = "log"` and start a local server with two players.
 |---|---|---|
 | Normal play | ten minutes of jumping, ladders, swimming, seats, tools and dying | no `[AC]` flags |
 | Dashes and teleports | use every movement ability in your game | no flags |
+| Explosions and launch pads | get thrown by all of them | no flags |
+| Vehicles | drive, jump off ramps, sail and fly everything you have | no flags |
 | Moving platforms | ride every lift, train and vehicle | no flags |
 | Silent aim | shoot a player while looking away, 10 times | `silentaim` |
 | Aimlock | point the camera at a strafing player every frame for 30s | `aimlock` |

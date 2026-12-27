@@ -92,15 +92,4 @@ function Forces.step(s: Body, now: number)
 	end
 end
 
-function Forces.blast(bodies: { [Player]: Body }, v: Explosion, now: number)
-	if v.BlastPressure <= 0 then
-		return
-	end
-	for _, s in bodies do
-		if (s.last - v.Position).Magnitude < v.BlastRadius + 10 then
-			Forces.push(s, now, Config.pushSpeed, 3)
-		end
-	end
-end
-
 return Forces

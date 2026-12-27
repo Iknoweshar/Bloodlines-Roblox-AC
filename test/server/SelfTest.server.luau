@@ -57,6 +57,7 @@ end
 
 local lift = part("Lift", Vector3.new(14, 1, 14), workspace)
 local seat = part("Chair", Vector3.new(2, 1, 2), workspace, "Seat")
+local deck = part("Deck", Vector3.new(14, 1, 14), workspace)
 local stool = part("Stool", Vector3.new(2, 1, 2), workspace, "Seat")
 
 local dummy = Instance.new("Model")
@@ -124,6 +125,13 @@ local function sitLoose(plr, _, root, hum)
 	stool.CFrame = AWAY
 end
 
+local function onDeck(plr, _, root)
+	deck.CFrame = CFrame.new(root.Position + Vector3.new(0, 60, 0))
+	AntiCheat.teleport(plr, deck.CFrame + Vector3.new(0, 4, 0))
+	task.wait(6)
+	deck.CFrame = AWAY
+end
+
 local function respawn(plr)
 	plr:LoadCharacterAsync()
 end
@@ -142,6 +150,10 @@ local cases = {
 	{ name = "walking through a wall", flag = "noclip", wall = 4 },
 	{ name = "spin", flag = "spin" },
 	{ name = "shaking", flag = "speed" },
+	{ name = "tweening a little too fast", flag = "speed", wait = 18 },
+	{ name = "hovering low with dips", flag = "fly", wait = 14 },
+	{ name = "floating over a gap", flag = "fly", server = onDeck },
+	{ name = "dropping down instantly", flag = "teleport", server = onDeck },
 	{ name = "flying a loose chair", flag = "vehicle", server = sitLoose },
 
 	{ name = "hit in range", damage = true, ahead = 5 },
@@ -218,7 +230,7 @@ local function run(plr, case)
 		return flight(plr, floor)
 	end
 
-	local stop = os.clock() + (case.clean or if case.flag then 10 else 4)
+	local stop = os.clock() + (case.clean or case.wait or if case.flag then 10 else 4)
 	repeat
 		task.wait(0.1)
 	until os.clock() > stop or (case.flag and seen[case.flag])

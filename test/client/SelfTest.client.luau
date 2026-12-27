@@ -80,6 +80,38 @@ cases["shaking"] = function(root)
 	root.CFrame = home
 end
 
+cases["tweening a little too fast"] = function(root)
+	each(16, function(dt)
+		root.CFrame += Vector3.new(0, 0, 19 * dt)
+	end)
+end
+
+cases["hovering low with dips"] = function(root)
+	local home, n = root.CFrame, 0
+	each(12, function()
+		n += 1
+		root.CFrame = home + Vector3.new(0, if n % 34 < 3 then 0 else 7.5, 0)
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+	root.CFrame = home
+end
+
+cases["floating over a gap"] = function(root)
+	local deck = workspace:WaitForChild("Deck")
+	local at = CFrame.new(deck.Position + Vector3.new(0, 4, 0))
+	task.wait(1)
+	each(4, function(dt)
+		at += Vector3.new(0, 0, 15 * dt)
+		root.CFrame = at
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
+cases["dropping down instantly"] = function(root)
+	task.wait(1)
+	root.CFrame -= Vector3.new(0, 56, 0)
+end
+
 cases["flying a loose chair"] = function(root, hum)
 	local stop = os.clock() + 3
 	while not hum.SeatPart and os.clock() < stop do
