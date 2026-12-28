@@ -53,7 +53,12 @@ export type Body = {
 	boostSpeed: number,
 	boostUp: number,
 	boostUntil: number,
+	drift: number,
+	thrown: number,
+	thrownAt: number,
+	arrives: number,
 	extra: number,
+	extraUntil: number,
 	movers: { [Instance]: boolean },
 	pushSpeed: number,
 	pushUntil: number,
@@ -69,6 +74,7 @@ export type Body = {
 	lag: number,
 	hush: number,
 	hushAt: number,
+	gaps: { { t: number, long: number } },
 
 	t: number,
 	ping: number,
@@ -77,6 +83,11 @@ export type Body = {
 	trustAt: number,
 	goal: CFrame?,
 	goalAt: number,
+	from: Vector3,
+	was: Vector3,
+	settledAt: number,
+	raw: Vector3,
+	dead: boolean,
 	tries: number,
 	pin: number,
 	jumps: number,
@@ -105,6 +116,8 @@ export type Body = {
 	hops: number,
 	falls: number,
 	climb: number,
+	rise: number,
+	hover: number,
 	air: { { t: number, y: number } },
 	fell: number,
 	flew: number,
@@ -122,6 +135,7 @@ export type Body = {
 	ride: Ride?,
 	carry: number,
 	carryAt: number,
+	carryDir: Vector3?,
 	nearby: { [BasePart]: CFrame },
 	surveyAt: number,
 	moving: { [BasePart]: number },
@@ -139,6 +153,15 @@ export type Body = {
 	equips: number,
 	equipAt: number,
 	gone: number?,
+}
+
+export type Record = {
+	flagged: number,
+	frozen: number,
+	frozenAt: number,
+	freezes: number,
+	marks: { number },
+	lag: number,
 }
 
 export type GuardOptions = {

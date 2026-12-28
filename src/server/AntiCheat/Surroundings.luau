@@ -118,6 +118,12 @@ function Surroundings.ground(s: Body, pos: Vector3): (BasePart?, number)
 	return nil, pos.Y
 end
 
+function Surroundings.step(s: Body, pos: Vector3): number?
+	local height = Surroundings.height(s)
+	local hit = workspace:Blockcast(CFrame.new(pos), FOOT, DOWN * (height + SLACK - 0.5), s.ray)
+	return if hit then hit.Position.Y + height else nil
+end
+
 function Surroundings.ledge(s: Body, pos: Vector3): boolean
 	local reach = DOWN * (Surroundings.height(s) + 2.5)
 	for _, side in sides do

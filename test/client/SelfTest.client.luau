@@ -62,6 +62,42 @@ cases["ignoring the pull back"] = function(root)
 	end)
 end
 
+cases["blinking away for a frame"] = function(root)
+	local n = 0
+	each(5, function()
+		n += 1
+		if n % 20 == 0 then
+			local home = root.CFrame
+			root.CFrame = home + Vector3.new(0, 0, 200)
+			RunService.Heartbeat:Wait()
+			root.CFrame = home
+		end
+	end)
+end
+
+cases["leaving during a teleport"] = function(root)
+	local far = root.CFrame + Vector3.new(0, 0, 230)
+	task.wait(0.1)
+	each(4, function()
+		root.CFrame = far
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
+cases["running on after a dash"] = function(root)
+	each(6, function(dt)
+		root.CFrame += Vector3.new(0, 0, 60 * dt)
+	end)
+end
+
+cases["hovering just off the floor"] = function(root)
+	local at = root.CFrame + Vector3.new(0, 1.8, 0)
+	each(8, function()
+		root.CFrame = at
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
 cases["noclip"] = function(root)
 	root.CFrame += Vector3.new(8, 0, 0)
 end

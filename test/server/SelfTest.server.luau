@@ -132,6 +132,24 @@ local function onDeck(plr, _, root)
 	deck.CFrame = AWAY
 end
 
+local function dash(_, _, root)
+	for _ = 1, 3 do
+		root.AssemblyLinearVelocity = Vector3.new(0, 0, 60)
+		task.wait(2)
+	end
+end
+
+local function throw(_, _, root)
+	for _ = 1, 3 do
+		root.AssemblyLinearVelocity = Vector3.new(0, 70, 40)
+		task.wait(3)
+	end
+end
+
+local function step(plr, _, root)
+	AntiCheat.teleport(plr, root.CFrame + Vector3.new(0, 0, 30))
+end
+
 local function respawn(plr)
 	plr:LoadCharacterAsync()
 end
@@ -141,6 +159,8 @@ local cases = {
 	{ name = "server teleport", clean = 4, server = moveAway },
 	{ name = "riding a lift", clean = 11, server = raise },
 	{ name = "sitting and standing up", clean = 6, server = sitDown },
+	{ name = "server dash", clean = 8, server = dash },
+	{ name = "thrown up by the server", clean = 11, server = throw },
 
 	{ name = "faster walkspeed", flag = "speed" },
 	{ name = "moving too fast", flag = "speed" },
@@ -152,6 +172,8 @@ local cases = {
 	{ name = "shaking", flag = "speed" },
 	{ name = "tweening a little too fast", flag = "speed", wait = 18 },
 	{ name = "hovering low with dips", flag = "fly", wait = 14 },
+	{ name = "hovering just off the floor", flag = "fly" },
+	{ name = "running on after a dash", flag = "speed", server = dash },
 	{ name = "floating over a gap", flag = "fly", server = onDeck },
 	{ name = "dropping down instantly", flag = "teleport", server = onDeck },
 	{ name = "flying a loose chair", flag = "vehicle", server = sitLoose },
@@ -177,6 +199,8 @@ local cases = {
 	{ name = "respawning", clean = 8, server = respawn },
 	{ name = "flying gets pulled back", client = "fly", pulled = true },
 	{ name = "ignoring the pull back", pulled = true, camp = true },
+	{ name = "blinking away for a frame", pulled = true, camp = true },
+	{ name = "leaving during a teleport", pulled = true, camp = true, server = step },
 }
 
 local tools = {}
@@ -285,7 +309,7 @@ task.wait(6)
 char:WaitForChild("Humanoid"):EquipTool(tools.SelfTestSword)
 task.wait(1)
 
-print("[SelfTest] starting, takes about six minutes, don't touch the controls")
+print("[SelfTest] starting, takes about seven minutes, don't touch the controls")
 local passed = 0
 for _, case in cases do
 	local ok, why = run(plr, case)

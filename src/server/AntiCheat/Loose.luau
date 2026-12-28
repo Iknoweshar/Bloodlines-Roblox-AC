@@ -1,3 +1,4 @@
+local Config = require(script.Parent.Config)
 local Crowd = require(script.Parent.Crowd)
 local Forces = require(script.Parent.Forces)
 
@@ -157,6 +158,10 @@ local function held(part: BasePart): boolean
 	return ok
 end
 
+function Loose.seated(part: BasePart): boolean
+	return seats(part) ~= nil
+end
+
 function Loose.solid(part: BasePart): boolean
 	if Loose.mover(part) == nil then
 		return true
@@ -208,6 +213,20 @@ function Loose.vehicle(seat: BasePart): boolean
 		end
 	end
 	return false
+end
+
+function Loose.claim(part: BasePart, plr: Player)
+	if not Config.pullBack or Config.mode == "log" or Loose.mover(part) ~= plr or Crowd.of(part) or Loose.seated(part) then
+		return
+	end
+	for _, v in pieces(part) do
+		for _, force in v:GetChildren() do
+			if Forces.lifts(force) then
+				pcall(part.SetNetworkOwner, part, nil)
+				return
+			end
+		end
+	end
 end
 
 function Loose.pushed(part: BasePart, plr: Player): boolean

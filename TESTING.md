@@ -1,14 +1,37 @@
 # Testing
 
-## Automatic
+## Simulator
+
+Runs the real server modules against a small copy of Roblox, with no Studio needed. Install [Lune](https://github.com/lune-org/lune), then from this folder:
+
+```
+lune run test/sim/run
+```
+
+It takes about two minutes and ends with how many attacks got through, how many honest players got flagged and how many scripts errored. All three should be 0. Run it after every change to the movement code or `Config.luau`.
+
+| Suite | Has |
+|---|---|
+| `attack_limits`, `attack_hard` | speed, tweens, flying, gaps, walls, lag switches and ignoring pull backs |
+| `attack_windows`, `attack_combos` | one frame trips, spawn and teleport windows, dashes, revives, lifts, friends dragging you |
+| `attack_client` | cheats on their own machine and faked reports |
+| `attack_random` | hundreds of random mixes of all of it. Add a seed to try new ones: `lune run test/sim/attack_random src/server/AntiCheat 50 200` |
+| `honest_basic`, `honest_games`, `honest_rough` | normal play, vehicles, lifts, ladders, dashes, knockback, teleports and respawns, on good and bad connections |
+| `honest_dash` | the widest gap an honest player clears with a server dash |
+
+To watch one case, put part of its name after the folder: `lune run test/sim/attack_windows src/server/AntiCheat "conveyor"`.
+
+It's a simulator. Its physics are close to Roblox but not the same, so a pass here doesn't replace the Studio test.
+
+## In Studio
 
 ```
 rojo build test.project.json -o SelfTest.rbxlx
 ```
 
-Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about six minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
+Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about seven minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
 
-It covers speed, slow tweens, teleport, fly, low hovering, gaps, instant drops, noclip, spin, shaking, flying chairs, local speed, body movers and tool sizes, faked aim data, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning and teleports from the server aren't flagged, and that a flying player actually gets pulled back down, even when their client refuses.
+It covers speed, slow tweens, teleport, one frame blinks, leaving during a teleport, stretching a dash, fly, low hovering, gaps, instant drops, noclip, spin, shaking, flying chairs, local speed, body movers and tool sizes, faked aim data, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning, and dashes, throws and teleports from the server aren't flagged, and that a flying player actually gets pulled back down, even when their client refuses.
 
 If `teleport`, `noclip` and `faster walkspeed` fail together, set `serverMoves = false` in `Config.luau` and use `AntiCheat.teleport` for every teleport your game does.
 

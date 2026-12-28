@@ -50,6 +50,7 @@ local AntiCheat = {
 }
 
 local bodies: { [Player]: Body } = {}
+local records: { [Player]: Types.Record } = {}
 local order: { Player } = {}
 local cursor = 0
 local owed = 0
@@ -62,6 +63,7 @@ local function drop(plr: Player, char: Model?)
 	local s = bodies[plr]
 	if s and (not char or s.char == char) then
 		Character.stop(s)
+		records[plr] = Movement.record(s)
 		bodies[plr] = nil
 	end
 end
@@ -86,7 +88,7 @@ local function onCharacter(plr: Player, char: Model)
 	end
 
 	drop(plr)
-	local s = Movement.new(plr, char, root, hum, os.clock())
+	local s = Movement.new(plr, char, root, hum, os.clock(), records[plr])
 	bodies[plr] = s
 	Combat.respawned(plr)
 	Character.watch(s)
@@ -119,6 +121,7 @@ end
 
 local function onLeave(plr: Player)
 	drop(plr)
+	records[plr] = nil
 	local at = table.find(order, plr)
 	if at then
 		table.remove(order, at)
@@ -187,13 +190,20 @@ local function sample(plr: Player, now: number)
 	local s = bodies[plr]
 	if s then
 		Movement.sample(s, now, Aim.lastSeen(plr))
-		if Movement.blatant(s, now) then
-			step(plr, now, true)
-		end
+	end
+end
+
+local function glance(plr: Player, now: number)
+	local s = bodies[plr]
+	if s and Movement.glance(s, now) then
+		step(plr, now, true)
 	end
 end
 
 local function pump(now: number, dt: number)
+	for _, plr in order do
+		guarded(glance, plr, now)
+	end
 	if now - sampledAt > Config.sampleEvery - 0.01 then
 		sampledAt = now
 		for _, plr in order do

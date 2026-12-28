@@ -31,15 +31,27 @@ local function measure(s: Body, r: Ride, pos: Vector3, now: number)
 	end
 end
 
-function Ride.carry(s: Body, speed: number, now: number)
-	if speed >= s.carry or now - s.carryAt > KEEP then
+function Ride.carry(s: Body, v: Vector3 | number, now: number)
+	local speed = if type(v) == "number" then v else Vector3.new(v.X, 0, v.Z).Magnitude
+	if speed >= s.carry * 0.9 or now - s.carryAt > KEEP then
 		s.carry = speed
 		s.carryAt = now
+		s.carryDir = if type(v) == "number" or speed < 0.1 then nil else Vector3.new(v.X, 0, v.Z).Unit
 	end
 end
 
-function Ride.speed(s: Body, now: number): number
+function Ride.momentum(s: Body, now: number): number
 	return if now - s.carryAt < KEEP then s.carry else 0
+end
+
+function Ride.speed(s: Body, now: number): number
+	local speed, dir = Ride.momentum(s, now), s.carryDir
+	local move = s.root.Position - s.last
+	move = Vector3.new(move.X, 0, move.Z)
+	if speed == 0 or not dir or not (move.Magnitude > 0.1) then
+		return speed
+	end
+	return speed * math.max(0, move.Unit:Dot(dir))
 end
 
 function Ride.near(s: Body, p: Types.Sample): boolean
@@ -47,7 +59,7 @@ function Ride.near(s: Body, p: Types.Sample): boolean
 	if not r or r.moved.Magnitude < 1 then
 		return false
 	end
-	local from, path = p.pos + r.moved * (r.t - p.t), r.moved * (s.ping + 0.35)
+	local from, path = p.pos + r.moved * (r.t - p.t), r.moved * (math.min(s.ping, 0.5) + 0.35)
 	local steps = math.clamp(math.ceil(path.Magnitude / 4), 1, 16)
 	for i = 0, steps do
 		local gap = Surroundings.gap(r.part.CFrame, r.part.Size, from + path * (i / steps))
@@ -71,7 +83,7 @@ function Ride.step(s: Body, part: BasePart?, pos: Vector3, now: number): boolean
 		measure(s, r, pos, now)
 		local near = Ride.near(s, { t = now, pos = pos })
 		if near or part == r.part then
-			Ride.carry(s, Vector3.new(r.v.X, 0, r.v.Z).Magnitude, now)
+			Ride.carry(s, r.v, now)
 		end
 		if near then
 			if now - s.surveyAt > 0.5 then
@@ -85,9 +97,10 @@ function Ride.step(s: Body, part: BasePart?, pos: Vector3, now: number): boolean
 	if other then
 		Ride.carry(s, other.speed, now)
 	elseif part and (not r or r.part ~= part) then
+		Loose.claim(part, s.plr)
 		local v = if part.Anchored then part:GetVelocityAtPosition(pos) else Vector3.zero
 		s.ride = { part = part, cf = part.CFrame, t = now, moved = Vector3.zero, v = v }
-		Ride.carry(s, Vector3.new(v.X, 0, v.Z).Magnitude, now)
+		Ride.carry(s, v, now)
 	end
 	return false
 end
@@ -110,7 +123,7 @@ function Ride.find(s: Body, pos: Vector3, now: number): boolean
 	ride.cf = best.cf
 	ride.t = since
 	s.ride = ride
-	Ride.carry(s, Vector3.new(ride.v.X, 0, ride.v.Z).Magnitude, now)
+	Ride.carry(s, ride.v, now)
 	return true
 end
 

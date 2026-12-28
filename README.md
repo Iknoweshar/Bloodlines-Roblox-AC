@@ -111,7 +111,9 @@ AntiCheat.boost(player, { studs = 30, seconds = 0.3 })
 AntiCheat.boost(player, { up = 25, seconds = 0.3 })
 ```
 
-Moving a character from a server script with `PivotTo` works too, but `AntiCheat.teleport` is the safer choice.
+Moving a character from a server script with `PivotTo` works too, but `AntiCheat.teleport` is the safer choice. If every teleport in your game uses it and every dash uses `boost`, set `serverMoves = false`, so nothing else can count as one.
+
+Setting `AssemblyLinearVelocity` on a character from the server is picked up by itself while `serverMoves` is on. It allows the distance that push would carry them, once, and they still have to fall.
 
 Set WalkSpeed and JumpPower **on the server**. Speed changed only on the client counts as cheating. Use `boost` for dashes and launches, since it only allows what you give it. `allow(player, seconds)` turns the checks off completely, so avoid it.
 
@@ -119,7 +121,9 @@ What gets checked, all from positions the server saw:
 
 - **Speed** in short bursts and over the long run, so tweening slightly too fast adds up and gets caught
 - **Height** against how high they can jump and how long they've been off the ground
-- **Gravity**. Anyone in the air has to be falling. Hovering, gliding and bouncing on nothing all fail this, even with quick taps on the floor in between
+- **Gravity**. Anyone in the air has to be falling. Hovering, gliding and bouncing on nothing all fail this, even with quick taps on the floor in between, and so does floating just above the floor
+- **Every frame**, for jumps too big to be real, so blinking somewhere and back between checks doesn't work
+- **After a teleport, spawn or revive**, they have to be where the server put them. Offences and freezes carry over a respawn
 - **Climbing** at the speed the game allows, so ladders can't be used to shoot upwards
 - **Gaps**. Nobody can cross more empty space than they can jump, however bad their connection is
 - **Walls**, including squeezing through bars, going through floors and sitting on a seat behind a wall
@@ -132,6 +136,7 @@ What gets checked, all from positions the server saw:
 | Sprinting set by the client | Move it to the server, or set `clientSpeed` to the top speed |
 | Doors that only open on the client | `AntiCheat.ignore(door)` on the server, again for every new copy. The `AntiCheatIgnore` tag works too, but cheaters can see tags |
 | Loose crates or rafts players stand on | `AntiCheat.own(object)`, or whoever is nearest controls them |
+| Loose lifts with a body mover in them | Nothing. The server takes them over when the player controlling one steps on it |
 | Seats you put players in from far away | `AntiCheat.allow(player, 1)` right before |
 | Tools with a `BodyVelocity` or `LinearVelocity` in them | Turn it off when it isn't being used, checks are looser while it's on |
 | Explosions that throw players | Parent them straight to `workspace` |
@@ -202,7 +207,10 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - Nothing in Luau stops an executor from injecting, and current ones hide their hooks from scripts. That's why nothing here looks for hooks
 - A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
 - Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
-- With Server Authority off, players own their movement. Going up to about 3% over the speed limit, or gaining a few studs before being pulled back, is possible
+- With Server Authority off, players own their movement. Going up to about 3% over the speed limit, floating under a stud off the floor, or gaining a few studs before being pulled back, is possible
+- If your game's own dash goes off in the middle of a jump, a cheater can stretch it over a gap about 50 studs wide. An honest player gets over about 36. Without a dash they can't
+- A game script that reads a character's position and writes it back can make a teleport look like the server did it. Use `AntiCheat.teleport` and `boost`, and set `serverMoves = false`
+- Someone losing half their packets can get pulled back now and then without cheating
 - A cheat that rewrites the client's reports gets past everything in the client half. Aimbots that move the real mouse get past the mouse check
 - An aimbot that misses on purpose or adds enough wobble can stay under the hit check
 - Vehicles are checked more loosely than players. A car can hover up to 16 studs off the ground, and up to 250 studs a second is allowed unless you set `maxSpeed` on the seat
@@ -210,4 +218,4 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - A teleport can show on the server for about a tenth of a second before it's undone. Use `AntiCheat.touch` or `AntiCheat.position` for pickups and finish lines, never plain `Touched`
 - DragDetectors aren't covered
 - Anything you don't put through the functions above isn't protected
-- It was tuned in a simulator, so start your own game on `log` and check the output before punishing anyone
+- It was tuned in a simulator (`test/sim`), so start your own game on `log` and check the output before punishing anyone
