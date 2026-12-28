@@ -6,7 +6,7 @@ Server-side anti-cheat for Roblox, written in Luau. The server decides everythin
 
 **Blocking comes first:**
 
-- Movement the server can't explain gets pulled back
+- Movement the server can't explain gets pulled back, and the server holds the character there for a moment. It doesn't ask the client, so a cheat can't refuse
 - Attacks only count from a position the server has verified, so teleporting in to hit someone does nothing
 - The server works out hits, damage, cooldowns, ammo, reloads and range by itself
 - Remotes, prompts, click detectors and touches are refused when the arguments, distance, state or timing are wrong
@@ -119,7 +119,8 @@ What gets checked, all from positions the server saw:
 
 - **Speed** in short bursts and over the long run, so tweening slightly too fast adds up and gets caught
 - **Height** against how high they can jump and how long they've been off the ground
-- **Gravity**. Anyone in the air has to be falling. Hovering, gliding and bouncing on nothing all fail this
+- **Gravity**. Anyone in the air has to be falling. Hovering, gliding and bouncing on nothing all fail this, even with quick taps on the floor in between
+- **Climbing** at the speed the game allows, so ladders can't be used to shoot upwards
 - **Gaps**. Nobody can cross more empty space than they can jump, however bad their connection is
 - **Walls**, including squeezing through bars, going through floors and sitting on a seat behind a wall
 - **Drops**. Falling faster than gravity allows is a teleport
@@ -184,7 +185,7 @@ It only catches scripts that block it. Anyone who lets it through isn't noticed 
 
 ## Executors that hide their hooks
 
-Newer executors hook everything without leaving a trace and can answer `BanMe` or fake their aim data. So treat `BanMe` as a bonus. Everything that blocks a cheat runs on the server and only uses what the server saw happen.
+Newer executors like Potassium and Volt hook everything without leaving a trace and can answer `BanMe` or fake their aim data. So treat `BanMe` as a bonus. Everything that blocks a cheat runs on the server and only uses what the server saw happen.
 
 Aim data can be faked, but a shot has to really hit. The server measures how close each hit on a moving player was to dead centre. An aimbot stays within a third of a stud hit after hit, and people don't.
 
@@ -201,11 +202,12 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - Nothing in Luau stops an executor from injecting, and current ones hide their hooks from scripts. That's why nothing here looks for hooks
 - A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
 - Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
-- With Server Authority off, players own their movement. Going up to about 6% over the speed limit, or gaining a few studs before being pulled back, is possible
+- With Server Authority off, players own their movement. Going up to about 3% over the speed limit, or gaining a few studs before being pulled back, is possible
 - A cheat that rewrites the client's reports gets past everything in the client half. Aimbots that move the real mouse get past the mouse check
 - An aimbot that misses on purpose or adds enough wobble can stay under the hit check
 - Vehicles are checked more loosely than players. A car can hover up to 16 studs off the ground, and up to 250 studs a second is allowed unless you set `maxSpeed` on the seat
-- Someone whose connection keeps freezing for a second or more will sometimes get pulled back to where they were
+- Someone whose connection freezes for over 2 seconds gets put back where they were, without points for it. A cheat can fake a freeze too, but never gets further than walking would have
+- A teleport can show on the server for about a tenth of a second before it's undone. Use `AntiCheat.touch` or `AntiCheat.position` for pickups and finish lines, never plain `Touched`
 - DragDetectors aren't covered
 - Anything you don't put through the functions above isn't protected
 - It was tuned in a simulator, so start your own game on `log` and check the output before punishing anyone

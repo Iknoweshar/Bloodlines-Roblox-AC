@@ -176,6 +176,7 @@ local cases = {
 
 	{ name = "respawning", clean = 8, server = respawn },
 	{ name = "flying gets pulled back", client = "fly", pulled = true },
+	{ name = "ignoring the pull back", pulled = true, camp = true },
 }
 
 local tools = {}
@@ -198,6 +199,18 @@ local function flight(plr, floor)
 		task.wait(0.1)
 	end
 	return up <= 15, string.format("stayed up for %.1fs", up / 10)
+end
+
+local function camping(root, start)
+	local there = 0
+	local stop = os.clock() + 6
+	while os.clock() < stop do
+		local dt = RunService.Heartbeat:Wait()
+		if (root.Position - start).Magnitude > 100 then
+			there += dt
+		end
+	end
+	return there <= 0.6, string.format("stayed there for %.1fs", there)
 end
 
 local function run(plr, case)
@@ -226,12 +239,14 @@ local function run(plr, case)
 	if case.pulled then
 		Config.mode = "restrict"
 	end
-	local floor = root.Position.Y
+	local floor, start = root.Position.Y, root.Position
 	control:FireClient(plr, case.client or case.name)
 	if case.server then
 		task.spawn(case.server, plr, char, root, hum)
 	end
-	if case.pulled then
+	if case.camp then
+		return camping(root, start)
+	elseif case.pulled then
 		return flight(plr, floor)
 	end
 

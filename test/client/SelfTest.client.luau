@@ -54,6 +54,14 @@ cases["fly"] = function(root)
 	end)
 end
 
+cases["ignoring the pull back"] = function(root)
+	local far = root.CFrame + Vector3.new(0, 0, 200)
+	each(5, function()
+		root.CFrame = far
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+end
+
 cases["noclip"] = function(root)
 	root.CFrame += Vector3.new(8, 0, 0)
 end

@@ -8,7 +8,7 @@ rojo build test.project.json -o SelfTest.rbxlx
 
 Open the file in Studio, press Play and don't touch the controls. It cheats on your own character for about six minutes and prints PASS or FAIL for each check. If any fail, open an issue with the output.
 
-It covers speed, slow tweens, teleport, fly, low hovering, gaps, instant drops, noclip, spin, shaking, flying chairs, local speed, body movers and tool sizes, faked aim data, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning and teleports from the server aren't flagged, and that a flying player actually gets pulled back down.
+It covers speed, slow tweens, teleport, fly, low hovering, gaps, instant drops, noclip, spin, shaking, flying chairs, local speed, body movers and tool sizes, faked aim data, melee range, teleport hits, shooting through walls and past the gun's range, bad arguments, distance, floods and traps. It also checks that walking, lifts, seats, respawning and teleports from the server aren't flagged, and that a flying player actually gets pulled back down, even when their client refuses.
 
 If `teleport`, `noclip` and `faster walkspeed` fail together, set `serverMoves = false` in `Config.luau` and use `AntiCheat.teleport` for every teleport your game does.
 

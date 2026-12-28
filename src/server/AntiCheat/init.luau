@@ -126,7 +126,7 @@ local function onLeave(plr: Player)
 	History.leave(plr, Flags.clear(plr))
 end
 
-local function step(plr: Player, now: number)
+local function step(plr: Player, now: number, rush: boolean?)
 	local s = bodies[plr]
 	if not s then
 		return
@@ -144,7 +144,7 @@ local function step(plr: Player, now: number)
 	end
 
 	local ping = plr:GetNetworkPing()
-	local reason, info, scale = Movement.step(s, now, ping)
+	local reason, info, scale = Movement.step(s, now, ping, rush)
 	if reason then
 		local shaken = reason == "spin" or reason == "fling" or reason == "badpos"
 		if shaken or not Movement.disturbed(s, now) then
@@ -187,6 +187,9 @@ local function sample(plr: Player, now: number)
 	local s = bodies[plr]
 	if s then
 		Movement.sample(s, now, Aim.lastSeen(plr))
+		if Movement.blatant(s, now) then
+			step(plr, now, true)
+		end
 	end
 end
 

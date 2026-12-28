@@ -83,7 +83,7 @@ local function pace(s: Body, now: number, mult: number?, pad: number?): number
 end
 
 local function fill(s: Body, max: number, dt: number)
-	local burst = if s.fresh then Config.burst + math.min(s.ping, 1) else math.min(Config.steady + s.hush, Config.burst)
+	local burst = if s.fresh then Config.burst + math.min(s.ping, 1) else math.min((if s.seat then Config.seatSteady else Config.steady) + s.hush, Config.burst)
 	if s.doubt then
 		burst += math.min(s.t - s.passedAt, 0.5)
 	end
@@ -104,7 +104,8 @@ local function stand(s: Body, y: number, at: number, lift: number, on: Body?)
 	local g = gravity(s)
 	s.footY = y
 	s.footAt = at
-	s.footPos = Trail.at(s, at) or s.last
+	local spot = Trail.at(s, at) or s.last
+	s.footPos = Vector3.new(spot.X, y, spot.Z)
 	s.on = on
 	s.footUp = s.jump * math.max(workspace.Gravity, 1) / g
 		+ math.max(lift, 0) ^ 2 / (2 * g)
@@ -119,7 +120,53 @@ local function ceiling(s: Body, t: number): number
 	return s.footY + top(s) - fallen
 end
 
+local function drop(s: Body): (number, number)
+	local air = s.air
+	local n = #air
+	if n < 5 then
+		return 0, 0
+	end
+	local time, height = 0, 0
+	for _, p in air do
+		time += p.t / n
+		height += p.y / n
+	end
+	local t2, t3, t4, ty, t2y = 0, 0, 0, 0, 0
+	for _, p in air do
+		local x, y = p.t - time, p.y - height
+		t2 += x ^ 2
+		t3 += x ^ 3
+		t4 += x ^ 4
+		ty += x * y
+		t2y += x ^ 2 * y
+	end
+	local under = (t4 - t2 ^ 2 / n) * t2 - t3 ^ 2
+	if under < 1e-12 then
+		return 0, 0
+	end
+	local long = air[n].t - air[1].t
+	return -2 * (t2y * t2 - ty * t3) / under * long, long
+end
+
+local function touchdown(s: Body)
+	local fell, flew = drop(s)
+	s.fell += fell
+	s.flew += flew
+	if s.flew > Config.fallTime * 2 then
+		s.fell /= 2
+		s.flew /= 2
+	end
+	table.clear(s.air)
+end
+
+local function grounded(s: Body)
+	table.clear(s.air)
+	s.fell = 0
+	s.flew = 0
+end
+
 local function rebase(s: Body, cf: CFrame, at: number)
+	grounded(s)
 	s.last = cf.Position
 	s.clear = s.last
 	s.clearAt = at
@@ -214,6 +261,8 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 		goal = nil,
 		goalAt = now,
 		tries = 0,
+		pin = 0,
+		jumps = 0,
 		frozen = 0,
 		frozenAt = -math.huge,
 		freezes = 0,
@@ -238,6 +287,10 @@ function Movement.new(plr: Player, char: Model, root: BasePart, hum: Humanoid, n
 		on = nil,
 		hops = 0,
 		falls = 0,
+		climb = math.huge,
+		air = {},
+		fell = 0,
+		flew = 0,
 		floats = 0,
 		loft = 0,
 		placed = false,
@@ -350,6 +403,25 @@ local function put(s: Body, cf: CFrame, now: number, ping: number)
 	settle(s, cf, now, ping)
 end
 
+local function pin(s: Body, cf: CFrame, now: number, ping: number)
+	put(s, cf, now, ping)
+	if s.pin > 0 or not s.root.Anchored then
+		s.root.Anchored = true
+		s.pin = now + math.clamp(ping * 2 + 0.1, 0.2, 0.8) * (1 + s.tries / 2)
+		s.hold = s.pin
+	end
+end
+
+local function release(s: Body, now: number)
+	s.pin = 0
+	s.root.Anchored = false
+	pcall(s.root.SetNetworkOwner, s.root, s.plr)
+	if s.goal then
+		rebase(s, s.goal, now)
+	end
+	s.hold = now
+end
+
 local function home(s: Body): CFrame
 	local on, safe = s.safeOn, s.safe
 	if on and on:IsDescendantOf(workspace) and Loose.solid(on) then
@@ -369,7 +441,7 @@ local function putBack(s: Body, now: number, ping: number)
 	local safe, to = s.safe, home(s)
 	local falling = safe.Position.Y - to.Position.Y > DROP
 	s.tries = 0
-	put(s, to, now, ping)
+	pin(s, to, now, ping)
 	if falling then
 		s.safe = safe
 		s.falls += 1
@@ -413,9 +485,10 @@ function Movement.launched(s: Body, now: number)
 end
 
 local function freeze(s: Body, now: number)
-	if s.root.Anchored then
+	if s.root.Anchored and s.pin == 0 then
 		return
 	end
+	s.pin = 0
 	s.freezes = if now - s.frozenAt < Config.freezeMemory then s.freezes + 1 else 0
 	s.frozenAt = now
 	s.frozen = now + math.min(Config.freezeTime * 2 ^ s.freezes, Config.freezeMost)
@@ -491,6 +564,7 @@ function Movement.sample(s: Body, now: number, seen: number)
 			listen(s, now, before.t)
 		end
 	end
+	local height = if before then before.pos.Y else pos.Y
 	Trail.add(s, now, pos)
 
 	seen = math.max(seen, s.born)
@@ -517,6 +591,19 @@ function Movement.sample(s: Body, now: number, seen: number)
 		s.hushAt = now
 	end
 	shaking(s, now, pos, quiet)
+	if quiet > 0.15 or now < s.hold then
+		table.clear(s.air)
+	elseif
+		(pos.Y > s.footY + 2 or now - s.footAt > 0.3)
+		and not Surroundings.floor(s, pos, math.max(0.5, math.abs(pos.Y - height) * 2))
+	then
+		if s.movedAt == now then
+			table.insert(s.air, { t = now, y = pos.Y })
+		end
+	elseif #s.air > 0 then
+		touchdown(s)
+		s.climb = math.huge
+	end
 end
 
 local function carried(s: Body, now: number)
@@ -645,6 +732,9 @@ local function airborne(s: Body, pos: Vector3, now: number): (string?, string?)
 
 		local at, spot = holding(s, samples, first, over - 1)
 		if at and spot then
+			if spot.part or spot.on then
+				s.climb = math.huge
+			end
 			stand(s, spot.y, samples[at].t, spot.lift, spot.on)
 			first = at + 1
 		else
@@ -737,6 +827,30 @@ local function floating(s: Body, now: number): boolean
 	return s.floats >= Config.floatCount
 end
 
+local function weightless(s: Body, now: number): boolean
+	local fell, flew = drop(s)
+	fell += s.fell
+	flew += s.flew
+	local share = Config.fallShare - math.min(s.hush, 0.35)
+	if flew < Config.fallTime or fell > flew * gravity(s) * share then
+		return false
+	end
+	for ago = 0, 1, 0.2 do
+		local pos = Trail.at(s, now - ago)
+		local held = pos
+			and (
+				Surroundings.support(s, pos) and not Surroundings.floor(s, pos, 0)
+				or Surroundings.touching(s, pos)
+				or Crowd.below(s, { t = now - ago, pos = pos })
+			)
+		if held then
+			grounded(s)
+			return false
+		end
+	end
+	return true
+end
+
 local function lofty(s: Body, now: number): number?
 	local limit = s.footUp * Config.loftShare + Config.loftPad
 	local span = math.max(2.5, 8 * math.sqrt(2 * s.footUp / gravity(s)))
@@ -795,8 +909,21 @@ local function walk(s: Body, pos: Vector3, now: number, dt: number, dist: number
 		end
 	end
 
+	local rate = s.speed * Config.climbMult
+	local room = top(s) + 3 + rate * (0.3 + math.min(s.stall, Config.stallCredit))
 	if not free then
-		s.loft = 0
+		grounded(s)
+	elseif weightless(s, now) then
+		return "fly", "not falling between landings"
+	end
+	if not free or under.part then
+		s.loft = if free then s.loft else 0
+		s.climb = room
+	else
+		s.climb = math.min(s.climb + rate * dt, room) - math.max(0, pos.Y - s.last.Y)
+		if s.climb < 0 then
+			return "fly", "climbing too fast"
+		end
 	end
 	if under.riding then
 		local ride = s.ride :: Types.Ride
@@ -855,8 +982,9 @@ local function drive(s: Body, pos: Vector3, now: number, dt: number, seat: BaseP
 	elseif pos.Y > ceiling(s, now) + 10 then
 		return "vehicle", "flying " .. on.Name
 	end
-	local brake = if move.Magnitude < 0.1 then 20 else 200
-	s.drive = math.min(math.max(move.Magnitude / dt, s.drive - brake * dt), Config.seatSpeed)
+	local brake = if move.Magnitude < 0.1 or wobble(s) > 0.08 then 20 else 100
+	local fast = math.min(math.max(move.Magnitude / dt, s.drive - brake * dt), Config.seatSpeed)
+	s.drive = math.min(fast, s.drive + Config.seatPull * dt + 5)
 	Ride.carry(s, math.min(flat(move).Magnitude / dt, s.drive), now)
 	return nil, nil
 end
@@ -901,16 +1029,14 @@ local function arrived(s: Body, pos: Vector3, now: number, ping: number): boolea
 		s.tries = 0
 		return true
 	end
-	if s.stall > 0 and now - s.goalAt < Config.lagWait then
-		s.hold = now + 0.3
-		return false
-	end
-	s.tries += 1
-	if s.tries > 2 then
-		return true
+	if not (s.stall > 0 and now - s.goalAt < Config.lagWait) then
+		s.tries += 1
+		if s.tries > 2 then
+			return true
+		end
 	end
 	if Movement.corrects() then
-		put(s, goal, now, ping)
+		pin(s, goal, now, ping)
 	else
 		s.hold = now + delay(ping)
 	end
@@ -926,7 +1052,33 @@ local function scale(s: Body, now: number, ping: number): number
 	return if ping > Config.highPing then Config.highPingScale else 1
 end
 
-function Movement.step(s: Body, now: number, ping: number): (string?, string?, number?)
+function Movement.blatant(s: Body, now: number): boolean
+	local pos = s.root.Position
+	if
+		Movement.engine
+		or not Movement.corrects()
+		or not finite(pos)
+		or now < math.max(s.hold, s.exempt, s.born + Config.spawnGrace)
+		or s.pin > 0
+		or s.frozen > 0
+		or s.hum.Health <= 0
+		or s.hum.SeatPart ~= s.seat
+		or s.root.Anchored
+	then
+		s.jumps = 0
+		return false
+	end
+	local far = flat(pos - s.last).Magnitude
+	local room = s.budget + pace(s, now) * (now - s.t)
+	if not s.goal then
+		room += if s.seat or s.ride then Config.teleport else Config.blatant
+	end
+	local high = not s.seat and not s.ride and pos.Y > ceiling(s, now) + Config.blatant
+	s.jumps = if far > room + 4 or high then s.jumps + 1 else 0
+	return s.jumps >= 2 and owned(s)
+end
+
+function Movement.step(s: Body, now: number, ping: number, rush: boolean?): (string?, string?, number?)
 	local dt = now - s.t
 	if dt <= 0 then
 		return nil, nil, nil
@@ -952,6 +1104,13 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 	if s.frozen > 0 then
 		if now >= s.frozen then
 			thaw(s, now, ping)
+		end
+		return nil, nil, nil
+	end
+
+	if s.pin > 0 then
+		if now >= s.pin or s.hum.Health <= 0 then
+			release(s, now)
 		end
 		return nil, nil, nil
 	end
@@ -989,7 +1148,7 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 	local top = seat and tonumber(seat:GetAttribute("maxSpeed"))
 	local loose = seat ~= nil and not top and not Loose.vehicle(seat)
 	if seat and not loose then
-		top = math.min(top or Config.seatSpeed, s.drive * 1.25 + Config.seatRamp)
+		top = math.min(top or Config.seatSpeed, s.drive * 1.1 + Config.seatRamp)
 	end
 	if s.doubt and now >= s.hold then
 		if not s.placed and now - s.born < Config.spawnGrace and Surroundings.spawn(s, pos) then
@@ -1050,13 +1209,18 @@ function Movement.step(s: Body, now: number, ping: number): (string?, string?, n
 		return nil, nil, nil
 	end
 	s.trustAt = now
-	if not s.doubt and not s.goal and (reason == "speed" or reason == "fly" or reason == "noclip" or reason == "teleport") then
+	if not rush and not s.doubt and not s.goal and (reason == "speed" or reason == "fly" or reason == "noclip" or reason == "teleport") then
 		s.doubt = reason
 		Surroundings.survey(s, pos, now)
 		return nil, nil, nil
 	end
 
 	s.long = math.max(s.long, pace(s, now) * Config.steady)
+	local late = s.stall > Config.stallCredit and s.lag < Config.lagLimit and not s.goal
+	if late and dist <= pace(s, now) * (s.stall + 1) and Movement.corrects() then
+		putBack(s, now, ping)
+		return nil, nil, nil
+	end
 	if Movement.corrects() then
 		local ignored = s.goal ~= nil
 		putBack(s, now, ping)
@@ -1074,7 +1238,7 @@ end
 
 function Movement.verify(s: Body, now: number): Vector3?
 	local pos = s.root.Position
-	if not finite(pos) or s.hum.Health <= 0 or s.frozen > 0 or s.doubt then
+	if not finite(pos) or s.hum.Health <= 0 or s.frozen > 0 or s.pin > 0 or s.doubt then
 		return nil
 	end
 	if Movement.engine or now < s.exempt or s.root.Anchored then
