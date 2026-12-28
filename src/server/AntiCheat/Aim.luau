@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 
+local Client = require(script.Parent.Client)
 local Config = require(script.Parent.Config)
 local Crowd = require(script.Parent.Crowd)
 local Flags = require(script.Parent.Flags)
@@ -18,6 +19,14 @@ type Aimer = {
 	seen: number,
 	since: number,
 	alive: number,
+	count: number,
+	countAt: number,
+	bare: number,
+	hands: number,
+	still: number,
+	auto: number,
+	autos: number,
+	autoAt: number,
 	calls: number,
 	countedAt: number,
 	focus: Focus?,
@@ -80,6 +89,14 @@ local function aimerFor(plr: Player): Aimer
 			seen = 0,
 			since = 0,
 			alive = 0,
+			count = 0,
+			countAt = 0,
+			bare = 0,
+			hands = 0,
+			still = 0,
+			auto = 0,
+			autos = 0,
+			autoAt = 0,
 			calls = 0,
 			countedAt = 0,
 			focus = nil,
@@ -396,7 +413,48 @@ local function settle(plr: Player, a: Aimer, now: number)
 	end
 end
 
-local function onLook(plr: Player, from: any, dir: any, touch: any)
+local function handless(plr: Player, a: Aimer, look: Look, before: Look)
+	local turned = angle(look.dir, before.dir)
+	if a.still < 2 or look.t - before.t > 0.3 or turned < 0.3 then
+		return
+	end
+	if look.t - a.autoAt > Config.handlessTime then
+		a.autoAt = look.t
+		a.auto = 0
+		a.autos = 0
+	end
+	if not onTarget(plr, look) then
+		a.auto = math.max(0, a.auto - turned)
+		return
+	end
+	a.auto += math.min(turned, 30)
+	a.autos += 1
+	if a.auto >= Config.handlessDegrees and a.autos >= Config.handlessLooks then
+		Flags.add(plr, "handless", string.format("turned %.0f degrees onto players without touching the mouse", a.auto))
+		a.auto = 0
+		a.autos = 0
+	end
+end
+
+local function whole(v: any): boolean
+	return type(v) == "number" and v >= 0 and v < 2 ^ 31 and v % 1 == 0
+end
+
+local function fresh(plr: Player, a: Aimer, count: number, now: number): boolean
+	local ahead = count - a.count
+	local most = (now - a.countAt) * 12 + 40
+	if a.count == 0 or (ahead > 0 and ahead <= most) then
+		a.count = count
+		a.countAt = now
+		return true
+	end
+	if (ahead == 0 or ahead > most) and mark(a, "forged", now, Config.forgedCount, 20) then
+		Flags.add(plr, "forged", "aim data sent by something else")
+	end
+	return false
+end
+
+local function onLook(plr: Player, from: any, dir: any, touch: any, count: any, hands: any, stats: any, parts: any)
 	local s = bodies[plr]
 	if not s or s.hum.Health <= 0 then
 		return
@@ -410,6 +468,24 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 	a.calls += 1
 	if a.calls == Config.aimRate then
 		Flags.add(plr, "remote", "Aim spam")
+	end
+	if not whole(count) or not whole(hands) then
+		Flags.add(plr, "badargs", "Aim")
+		return
+	end
+	if not fresh(plr, a, count, now) then
+		return
+	end
+	a.bare += 1
+	if stats ~= nil then
+		if not Client.report(plr, s, stats, parts, now) then
+			Flags.add(plr, "badargs", "Aim")
+			return
+		end
+		a.bare = 0
+	elseif a.bare >= Config.bareLooks then
+		a.bare = 0
+		Flags.add(plr, "blind", "leaving out client reports")
 	end
 	if now - a.seen < 0.04 then
 		return
@@ -444,9 +520,12 @@ local function onLook(plr: Player, from: any, dir: any, touch: any)
 	end
 
 	if before then
+		a.still = if hands == a.hands then a.still + 1 else 0
+		handless(plr, a, look, before)
 		snapped(plr, a, look, before)
 		flicked(plr, a, look)
 	end
+	a.hands = hands
 	follow(plr, a, s, look, dt)
 	settle(plr, a, now)
 end
@@ -687,6 +766,11 @@ end
 function Aim.alive(plr: Player): number
 	local a = aimers[plr]
 	return if a then a.alive else 0
+end
+
+function Aim.count(plr: Player): number
+	local a = aimers[plr]
+	return if a then a.count else 0
 end
 
 function Aim.steady(plr: Player, now: number): number

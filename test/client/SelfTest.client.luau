@@ -125,6 +125,37 @@ cases["flying a loose chair"] = function(root, hum)
 	end)
 end
 
+cases["local walkspeed, standing still"] = function(_, hum)
+	hum.WalkSpeed = 100
+	task.wait(9)
+	hum.WalkSpeed = 16
+end
+
+cases["local body mover"] = function(root)
+	local push = Instance.new("BodyVelocity")
+	push.MaxForce = Vector3.zero
+	push.Parent = root
+	task.wait(9)
+	push:Destroy()
+end
+
+cases["bigger tool handle"] = function()
+	local handle = (plr.Character :: Model):WaitForChild("SelfTestSword"):WaitForChild("Handle") :: BasePart
+	local size = handle.Size
+	handle.Size = Vector3.new(1, 1, 20)
+	task.wait(9)
+	handle.Size = size
+end
+
+cases["faking aim data"] = function(root)
+	local folder = (ReplicatedStorage:FindFirstChild("BanMe", true) :: Instance).Parent :: Instance
+	local aim = folder:FindFirstChildOfClass("UnreliableRemoteEvent") :: UnreliableRemoteEvent
+	for i = 1, 40 do
+		aim:FireServer(root.Position, Vector3.zAxis, false, 1e6 + i, 1)
+		task.wait(0.05)
+	end
+end
+
 cases["hit in range"] = function()
 	swing:FireServer()
 end

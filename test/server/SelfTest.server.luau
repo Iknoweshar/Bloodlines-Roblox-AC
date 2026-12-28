@@ -156,6 +156,11 @@ local cases = {
 	{ name = "dropping down instantly", flag = "teleport", server = onDeck },
 	{ name = "flying a loose chair", flag = "vehicle", server = sitLoose },
 
+	{ name = "local walkspeed, standing still", flag = "altered" },
+	{ name = "local body mover", flag = "mover" },
+	{ name = "bigger tool handle", flag = "resized", tool = "SelfTestSword" },
+	{ name = "faking aim data", flag = "forged" },
+
 	{ name = "hit in range", damage = true, ahead = 5 },
 	{ name = "hit from far away", damage = false, ahead = 40 },
 	{ name = "teleport, hit, teleport back", damage = false, ahead = 40 },
@@ -253,7 +258,11 @@ local char = plr.Character or plr.CharacterAdded:Wait()
 for _, name in { "SelfTestGun", "SelfTestSword" } do
 	local tool = Instance.new("Tool")
 	tool.Name = name
-	tool.RequiresHandle = false
+	local handle = part("Handle", Vector3.new(1, 1, 1), tool)
+	handle.Anchored = false
+	handle.CanCollide = false
+	handle.Massless = true
+	tool.RequiresHandle = true
 	tool.Parent = plr:WaitForChild("Backpack")
 	tools[name] = tool
 end
@@ -261,7 +270,7 @@ task.wait(6)
 char:WaitForChild("Humanoid"):EquipTool(tools.SelfTestSword)
 task.wait(1)
 
-print("[SelfTest] starting, takes about four minutes, don't touch the controls")
+print("[SelfTest] starting, takes about six minutes, don't touch the controls")
 local passed = 0
 for _, case in cases do
 	local ok, why = run(plr, case)

@@ -10,7 +10,7 @@ local Types = require(script.Parent.Types)
 
 type Ask = {
 	token: number,
-	sent: { [number]: boolean },
+	sent: { [number]: { at: number, count: number } },
 	at: number,
 	alive: number,
 	waiting: boolean,
@@ -22,9 +22,11 @@ local BanMe = {}
 local asks: { [Player]: Ask } = {}
 local rng = Random.new()
 
-local function onReply(plr: Player, token: number)
+local function onReply(plr: Player, token: number, count: number)
 	local a = asks[plr]
-	if not a or not a.sent[token] then
+	local ask = a and a.sent[token]
+	local most = if ask then ask.count + (os.clock() - ask.at) * 12 + 40 else 0
+	if not a or not ask or count < ask.count or count > most then
 		Flags.add(plr, "banme", "wrong reply", 0.4)
 		return
 	end
@@ -72,7 +74,7 @@ function BanMe.step(plr: Player, s: Types.Body, now: number)
 		end
 	elseif now >= a.next and s.hum.Health > 0 and Aim.steady(plr, now) > 2 then
 		a.token = rng:NextInteger(1, 2 ^ 31 - 1)
-		a.sent[a.token] = true
+		a.sent[a.token] = { at = now, count = Aim.count(plr) }
 		a.at = now
 		a.alive = Aim.alive(plr)
 		a.waiting = true
@@ -86,7 +88,7 @@ function BanMe.start()
 		rate = 1,
 		burst = 5,
 		always = true,
-		args = { Check.number(1, 2 ^ 31, true) },
+		args = { Check.number(1, 2 ^ 31, true), Check.number(0, 2 ^ 31, true) },
 	}, onReply)
 end
 

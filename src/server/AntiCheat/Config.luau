@@ -157,6 +157,16 @@ return {
 	trueStuds = 0.3,
 	trueDegrees = 0.4,
 
+	claimTime = 4,
+	claimCount = 4,
+	claimEvery = 10,
+	claimGap = 6,
+	bareLooks = 100,
+	forgedCount = 8,
+	handlessDegrees = 40,
+	handlessLooks = 10,
+	handlessTime = 120,
+
 	banMeEvery = 20,
 	banMeTimeout = 12,
 	banMeMisses = 2,
@@ -174,6 +184,7 @@ return {
 		session = 14,
 		automation = 9,
 		aim = 12,
+		client = 10,
 	} :: { [string]: number },
 
 	detections = {
@@ -217,6 +228,12 @@ return {
 		esp = detection("aim", 3, 0.5, "Tracking through walls"),
 		origin = detection("remote", 2, 0.6, "Shooting from elsewhere"),
 		blind = detection("session", 5, 0.6, "Blocking aim data"),
+
+		altered = detection("client", 4, 0.7, "Changed game values"),
+		resized = detection("client", 4, 0.7, "Hitbox expander"),
+		mover = detection("client", 3, 0.5, "Flying"),
+		forged = detection("client", 5, 0.8, "Faking client data"),
+		handless = detection("aim", 5, 0.7, "Aimbot"),
 
 		banme = detection("session", 14, 1, "Blocking BanMe"),
 		timeout = detection("session", 14, 1, "Anti-cheat not responding"),

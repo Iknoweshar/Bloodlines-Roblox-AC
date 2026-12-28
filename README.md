@@ -1,6 +1,6 @@
 # Bloodlines Roblox AC
 
-Server-side anti-cheat for Roblox, written in Luau. The server decides everything. The client half only sends where the player is aiming and answers one remote. It has no detection code in it, so there are no client checks to bypass, and deleting it just stops you shooting.
+Server-side anti-cheat for Roblox, written in Luau. The server decides everything. The client half only reports what it sees, and the server compares that with the truth. It never decides anything, and deleting it just stops you shooting.
 
 ## How it works
 
@@ -11,7 +11,7 @@ Server-side anti-cheat for Roblox, written in Luau. The server decides everythin
 - The server works out hits, damage, cooldowns, ammo, reloads and range by itself
 - Remotes, prompts, click detectors and touches are refused when the arguments, distance, state or timing are wrong
 
-**Punishment is separate.** Detections add points to a layer (movement, physics, character, remote, state, automation, aim, session). Layers that agree count for more. Points drain over time, a first movement offence barely counts, and a slower record survives rejoining.
+**Punishment is separate.** Detections add points to a layer (movement, physics, character, remote, state, automation, aim, client, session). Layers that agree count for more. Points drain over time, a first movement offence barely counts, and a slower record survives rejoining.
 
 | Score | Response |
 |---|---|
@@ -138,6 +138,10 @@ What gets checked, all from positions the server saw:
 | Planes, helicopters and boats with no body mover, or boats on water made of parts | Set a `flies` attribute to true on the seat, or it gets pulled down once it's 16 studs above the ground |
 | Gliders or slow falling done on the client | Use `boost`, or a `BodyForce` the server made |
 | Vehicles with no `VehicleSeat`, constraints or body movers | Set `maxSpeed` on the seat, or it counts as a loose chair and only goes walking speed |
+| Client scripts that change WalkSpeed, jump or gravity | Do it on the server, or set the weight of `altered` to 0 |
+| Client scripts that keep a body mover on the character | Make it on the server, or set the weight of `mover` to 0. Dashes under 4 seconds are fine |
+| Client scripts that resize characters or tool handles | Set the weight of `resized` to 0 |
+| Lock-on cameras for mouse players | Set the weight of `handless` to 0 |
 | Tap to shoot on phones | `tapToShoot = true` |
 | A camera over 140 studs from the player | Raise `cameraReach` |
 
@@ -157,9 +161,24 @@ What gets checked, all from positions the server saw:
 
 Every detection's weight is in `Config.luau`. Setting one to 0 stops it from scoring. Bad movement still gets pulled back unless you also set `pullBack = false`.
 
+## The client half
+
+Some cheats only change things on the player's own machine, so the server never sees them. The client reports these once a second, and the server flags anything that stays wrong for 4 seconds:
+
+| Report | Catches |
+|---|---|
+| WalkSpeed, jump and gravity | Values changed on the client, even while standing still |
+| Body movers on the character | Fly scripts, before they take off |
+| Sizes of nearby players and the held tool | Hitbox expanders |
+| Whether the mouse really moved | Aimbots that turn the camera by themselves |
+
+Shooting needs the same packets, so blocking them stops the cheater's gun as well. Every packet is numbered, so a second script sending fake ones clashes with the real one, and leaving the reports out gets flagged too.
+
+A good enough cheat can still fake every number in there. So these reports only ever add points, they never clear anyone, and no other check depends on them. Points from them stop at 10, enough to restrict someone but not to ban on their own. Staying flagged for minutes can still lead to a kick.
+
 ## BanMe
 
-Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick. Lag, crashes and phones in the background stop both, so they don't count.
+Cheat scripts often hook `__namecall` to swallow any remote called `BanMe`. So the server regularly asks each client to fire it. If a player's aim data keeps arriving but their `BanMe` calls don't, something is blocking them, and that alone scores enough for a kick. Each answer also has to carry the right packet number, so a script that only copies the reply gets caught. Lag, crashes and phones in the background stop both, so they don't count.
 
 It only catches scripts that block it. Anyone who lets it through isn't noticed by this.
 
@@ -183,6 +202,7 @@ Your own game works the same way. Players can read anything in `ReplicatedStorag
 - A cheat that fakes all of its aim data, with human mistakes in it, looks the same as a good player. It still can't shoot through walls, past the gun's range, faster than the gun fires, or from anywhere but where it's standing
 - Aim checks need a pattern over many shots. Silent aim that only bends shots a few studs, smoothed aimbots and careful ESP can get past them
 - With Server Authority off, players own their movement. Going up to about 6% over the speed limit, or gaining a few studs before being pulled back, is possible
+- A cheat that rewrites the client's reports gets past everything in the client half. Aimbots that move the real mouse get past the mouse check
 - An aimbot that misses on purpose or adds enough wobble can stay under the hit check
 - Vehicles are checked more loosely than players. A car can hover up to 16 studs off the ground, and up to 250 studs a second is allowed unless you set `maxSpeed` on the seat
 - Someone whose connection keeps freezing for a second or more will sometimes get pulled back to where they were
